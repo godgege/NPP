@@ -6,15 +6,27 @@
     Loaded="Page_Loaded"
     Unloaded="Page_Unloaded">
 
-    <Grid x:Name="ClientSlot" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
-          LayoutUpdated="ClientSlot_LayoutUpdated">
-        <StackPanel x:Name="StatusPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
-                    MaxWidth="600" Margin="32" Spacing="16">
-            <ProgressRing x:Name="StartupProgress" Width="32" Height="32" Visibility="Collapsed" />
-            <TextBlock x:Name="ClientStatus" FontSize="16"
-                       TextWrapping="Wrap" TextAlignment="Center" />
-            <Button x:Name="StartClientButton" Content="启动代理线路" HorizontalAlignment="Center"
-                    Visibility="Collapsed" Click="StartClientButton_Click" />
-        </StackPanel>
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <InfoBar x:Name="VersionBanner" Margin="12,8" IsOpen="True" IsClosable="False" Title="v2rayN">
+            <InfoBar.ActionButton>
+                <Button x:Name="UpdateActionButton" Content="检查更新" Click="UpdateActionButton_Click" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
+        <Grid x:Name="ClientSlot" Grid.Row="1" LayoutUpdated="ClientSlot_LayoutUpdated">
+            <StackPanel x:Name="StatusPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MaxWidth="600" Margin="32" Spacing="16">
+                <ProgressRing x:Name="StartupProgress" Width="32" Height="32" Visibility="Collapsed" />
+                <TextBlock x:Name="ClientStatus" FontSize="16"
+                           TextWrapping="Wrap" TextAlignment="Center" />
+                <Button x:Name="StartClientButton" Content="启动代理线路" HorizontalAlignment="Center"
+                        Visibility="Collapsed" Click="StartClientButton_Click" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Page>

@@ -169,6 +169,7 @@ public partial class App : Application
         services.AddSingleton<IWindowActivator, WindowActivatorService>();
         services.AddSingleton<MainController>();
         services.AddSingleton<LiteModeManager>();
+        services.AddSingleton<V2rayNUpdateService>();
         services.AddSingleton<EmbeddedV2rayNService>();
         services.AddSingleton<ProxyConnectivityService>();
         services.AddSingleton<VelopackUpdateService>();

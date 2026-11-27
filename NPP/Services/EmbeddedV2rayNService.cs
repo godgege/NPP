@@ -10,6 +10,7 @@ public sealed class EmbeddedV2rayNService
 {
     private const string StoppedStatus = "v2rayN 尚未启动";
     private readonly NetchAppContext _appContext;
+    private readonly V2rayNUpdateService _updates;
     private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private CancellationTokenSource _shutdown = new();
@@ -24,12 +25,18 @@ public sealed class EmbeddedV2rayNService
     public bool IsStarting { get; private set; }
     public string StatusText { get; private set; } = StoppedStatus;
     public string RuntimeDirectory => Path.Combine(_appContext.DataRoot, "clients", "v2rayN");
+    internal CancellationToken ShutdownToken => _shutdown.Token;
 
-    public EmbeddedV2rayNService(NetchAppContext appContext) => _appContext = appContext;
+    public EmbeddedV2rayNService(NetchAppContext appContext, V2rayNUpdateService updates)
+    {
+        _appContext = appContext;
+        _updates = updates;
+    }
 
     public async Task EnsureStartedAsync(nint owner)
     {
         await _lifecycleLock.WaitAsync(_shutdown.Token);
+        var applyingUpdate = false;
         try
         {
             if (IsReady)
@@ -38,7 +45,7 @@ public sealed class EmbeddedV2rayNService
             IsStarting = true;
             SetStatus("正在启动 v2rayN…");
             _window.Create(owner);
-            await Task.Run(PrepareRuntime, _shutdown.Token);
+            applyingUpdate = await Task.Run(PrepareRuntime, _shutdown.Token);
             _shutdown.Token.ThrowIfCancellationRequested();
 
             _job?.Dispose();
@@ -69,6 +76,11 @@ public sealed class EmbeddedV2rayNService
                 if (handle != 0)
                 {
                     _window.Attach(handle);
+                    if (applyingUpdate)
+                    {
+                        await Task.Run(_updates.CompleteUpdate);
+                        applyingUpdate = false;
+                    }
                     _window.SetVisible(_visible);
                     process.Exited += OnProcessExited;
                     process.EnableRaisingEvents = true;
@@ -86,7 +98,16 @@ public sealed class EmbeddedV2rayNService
             if (_process is { } process)
             {
                 process.Exited -= OnProcessExited;
-                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                try
+                {
+                    if (!process.HasExited)
+                        process.Kill(entireProcessTree: true);
+                    if (applyingUpdate)
+                    {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        await process.WaitForExitAsync(timeout.Token);
+                    }
+                }
                 catch (Exception cleanupError) { Log.Warning(cleanupError, "Failed to stop v2rayN after startup failure"); }
                 process.Dispose();
                 _process = null;
@@ -96,7 +117,20 @@ public sealed class EmbeddedV2rayNService
             IsStarting = false;
             _window.ClearChild();
             _window.SetVisible(false);
-            SetStatus($"v2rayN 启动失败：{exception.GetBaseException().Message}");
+            var error = $"v2rayN 启动失败：{exception.GetBaseException().Message}";
+            if (applyingUpdate)
+            {
+                try
+                {
+                    await Task.Run(_updates.RollBackIncompleteUpdate);
+                    error = "v2rayN 新版启动失败，已恢复旧版，点击重试可打开。";
+                }
+                catch (Exception rollbackError)
+                {
+                    Log.Error(rollbackError, "Could not restore the previous v2rayN runtime");
+                }
+            }
+            SetStatus(error);
             Log.Error(exception, "Embedded v2rayN startup failed");
             throw;
         }
@@ -106,8 +140,9 @@ public sealed class EmbeddedV2rayNService
         }
     }
 
-    private void PrepareRuntime()
+    private bool PrepareRuntime()
     {
+        _updates.RollBackIncompleteUpdate();
         var source = Path.Combine(_appContext.NetchDir, "clients", "v2rayN");
         var metadataPath = Path.Combine(source, "package.json");
         if (!File.Exists(metadataPath) || !File.Exists(Path.Combine(source, "v2rayN.exe")))
@@ -118,10 +153,17 @@ public sealed class EmbeddedV2rayNService
         var required = package.RootElement.GetProperty("requiredFiles").EnumerateArray()
             .Select(value => value.GetString()!).ToArray();
         var marker = Path.Combine(RuntimeDirectory, ".npp-package.json");
-        if (File.Exists(marker) && File.ReadAllText(marker) == metadata &&
-            required.All(file => File.Exists(Path.Combine(RuntimeDirectory, file))))
-            return;
+        var version = package.RootElement.GetProperty("version").GetString()!;
+        if (!(File.Exists(marker) && File.ReadAllText(marker) == metadata &&
+              required.All(file => File.Exists(Path.Combine(RuntimeDirectory, file)))) &&
+            !_updates.HasNewerRuntime(version))
+            CopyBundledRuntime(source, required, marker, metadata);
 
+        return _updates.ApplyPending(_shutdown.Token);
+    }
+
+    private void CopyBundledRuntime(string source, string[] required, string marker, string metadata)
+    {
         Directory.CreateDirectory(RuntimeDirectory);
         // Copy only packaged distribution files. guiConfigs/guiLogs/guiBackups
         // belong to the user and are never removed or replaced by an NPP update.
