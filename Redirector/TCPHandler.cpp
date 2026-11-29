@@ -1,20 +1,28 @@
-#include "TCPHandler.h"
+﻿#include "TCPHandler.h"
 
 USHORT tcpListen = 0;
 
 namespace
 {
 	constexpr long ACCEPT_POLL_MICROSECONDS = 200000;
+	using ProcessHandle = unique_ptr<void, decltype(&CloseHandle)>;
 
 	class TCPConnection
 	{
 	public:
-		TCPConnection(SOCKET client, const SOCKADDR_IN6& target) : clientSocket(client), target(target)
+		TCPConnection(SOCKET client, const SOCKADDR_IN6& target, ProcessHandle process) :
+			clientSocket(client), target(target), clientProcess(move(process))
 		{
 		}
 
 		~TCPConnection()
 		{
+			if (processWait != nullptr)
+			{
+				SetThreadpoolWait(processWait, nullptr, nullptr);
+				WaitForThreadpoolWaitCallbacks(processWait, TRUE);
+				CloseThreadpoolWait(processWait);
+			}
 			RequestStop();
 			Join();
 			CloseClient();
@@ -25,6 +33,12 @@ namespace
 
 		void Start()
 		{
+			if (clientProcess)
+			{
+				processWait = CreateThreadpoolWait(OnClientProcessExit, this, nullptr);
+				if (processWait != nullptr)
+					SetThreadpoolWait(processWait, clientProcess.get(), nullptr);
+			}
 			worker = thread([this] { Run(); });
 		}
 
@@ -34,9 +48,28 @@ namespace
 			{
 				lock_guard<mutex> lock(clientLock);
 				if (clientSocket != INVALID_SOCKET)
+				{
 					shutdown(clientSocket, SD_BOTH);
+					CancelIoEx(reinterpret_cast<HANDLE>(clientSocket), nullptr);
+				}
 			}
 			remote.RequestStop();
+		}
+
+		void ClientClosed()
+		{
+			bool cancelRelay;
+			{
+				lock_guard<mutex> lock(clientLock);
+				clientClosed = true;
+				// A reset can arrive while the upload worker is blocked in the upstream send.
+				WSAPOLLFD socketState{ clientSocket, POLLRDNORM, 0 };
+				cancelRelay = clientSendFinished ||
+					(clientSocket != INVALID_SOCKET && WSAPoll(&socketState, 1, 0) > 0 && (socketState.revents & POLLERR) != 0);
+			}
+			remote.CancelConnect();
+			if (cancelRelay)
+				RequestStop();
 		}
 
 		void Join()
@@ -51,6 +84,15 @@ namespace
 		}
 
 	private:
+		static void CALLBACK OnClientProcessExit(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT)
+		{
+			static_cast<TCPConnection*>(context)->ClientClosed();
+		}
+
+		// 目标：按进程重定向后透明转发，尽量保留应用可见的 Windows TCP 行为。
+		// 建连和重传由 Windows TCP 栈负责，等待多久由应用决定。
+		// 空闲时继续等待。收到正常 EOF 时只关闭对应的发送方向，反向继续转发。
+		// 显式停止或致命错误时，取消等待并释放连接。
 		void Run() noexcept
 		{
 			thread uploadWorker;
@@ -60,18 +102,19 @@ namespace
 					!stopping.load(memory_order_acquire))
 				{
 					uploadWorker = thread([this] {
-						PumpToRemote();
-						RequestStop();
+						if (!PumpToRemote())
+							RequestStop();
 					});
-					PumpFromRemote();
+					if (!PumpFromRemote())
+						RequestStop();
 				}
 			}
 			catch (...)
 			{
 				printf("[Redirector][TCPHandler::TCPConnection] Worker failed\n");
+				RequestStop();
 			}
 
-			RequestStop();
 			if (uploadWorker.joinable())
 				uploadWorker.join();
 			remote.Stop();
@@ -79,18 +122,24 @@ namespace
 			finished.store(true, memory_order_release);
 		}
 
-		void PumpFromRemote()
+		bool PumpFromRemote()
 		{
 			char buffer[16384];
 			while (!stopping.load(memory_order_acquire))
 			{
 				const int length = remote.Read(buffer, sizeof(buffer));
-				if (length <= 0 || !SendAllClient(buffer, length))
-					break;
+				if (length == 0)
+				{
+					lock_guard<mutex> lock(clientLock);
+					return clientSocket != INVALID_SOCKET && shutdown(clientSocket, SD_SEND) == 0;
+				}
+				if (length == SOCKET_ERROR || !SendAllClient(buffer, length))
+					return false;
 			}
+			return false;
 		}
 
-		void PumpToRemote()
+		bool PumpToRemote()
 		{
 			char buffer[16384];
 			while (!stopping.load(memory_order_acquire))
@@ -101,12 +150,22 @@ namespace
 					client = clientSocket;
 				}
 				if (client == INVALID_SOCKET)
-					break;
+					return false;
 
 				const int length = recv(client, buffer, sizeof(buffer), 0);
-				if (length <= 0 || !SendAllRemote(buffer, length))
-					break;
+				if (length == 0)
+				{
+					if (!remote.ShutdownSend())
+						return false;
+					// Drain queued client bytes before stopping delivery to a closed endpoint.
+					lock_guard<mutex> lock(clientLock);
+					clientSendFinished = true;
+					return !clientClosed;
+				}
+				if (length == SOCKET_ERROR || !SendAllRemote(buffer, length))
+					return false;
 			}
+			return false;
 		}
 
 		bool SendAllClient(const char* buffer, int length)
@@ -156,7 +215,11 @@ namespace
 
 		mutex clientLock;
 		SOCKET clientSocket = INVALID_SOCKET;
+		bool clientClosed = false;
+		bool clientSendFinished = false;
 		SOCKADDR_IN6 target{};
+		ProcessHandle clientProcess;
+		PTP_WAIT processWait = nullptr;
 		SocksHelper::TCP remote;
 		atomic_bool stopping = false;
 		atomic_bool finished = false;
@@ -179,10 +242,15 @@ namespace
 		}
 	};
 
-	map<RouteKey, SOCKADDR_IN6> routes;
-	set<RouteKey> claimedRoutes;
-	map<unsigned long long, shared_ptr<TCPConnection>> connections;
-	unsigned long long nextConnectionId = 1;
+	struct PendingRoute
+	{
+		ENDPOINT_ID id;
+		SOCKADDR_IN6 target;
+		ProcessHandle process;
+	};
+
+	map<RouteKey, PendingRoute> routes;
+	map<ENDPOINT_ID, shared_ptr<TCPConnection>> connections;
 
 	RouteKey GetRouteKey(const SOCKADDR_IN6& address)
 	{
@@ -251,29 +319,21 @@ namespace
 		shared_ptr<TCPConnection> context;
 		try
 		{
-			SOCKADDR_IN6 target{};
+			lock_guard<mutex> lock(stateLock);
+			const auto route = routes.find(GetRouteKey(peer));
+			if (listenSocket != listener || route == routes.end())
 			{
-				lock_guard<mutex> lock(stateLock);
-				const auto route = routes.find(GetRouteKey(peer));
-				if (listenSocket != listener || route == routes.end())
-				{
-					closesocket(accepted);
-					return;
-				}
-				target = route->second;
-				claimedRoutes.insert(route->first);
-				routes.erase(route);
+				closesocket(accepted);
+				return;
 			}
 
-			context = make_shared<TCPConnection>(accepted, target);
+			auto [id, target, process] = move(route->second);
+			routes.erase(route);
+			context = make_shared<TCPConnection>(accepted, target, move(process));
 			accepted = INVALID_SOCKET;
-
-			lock_guard<mutex> lock(stateLock);
-			if (listenSocket != listener)
+			if (!connections.emplace(id, context).second)
 				return;
 
-			const auto id = nextConnectionId++;
-			connections.emplace(id, context);
 			try
 			{
 				context->Start();
@@ -340,7 +400,6 @@ namespace
 			listener = exchange(listenSocket, INVALID_SOCKET);
 			tcpListen = 0;
 			routes.clear();
-			claimedRoutes.clear();
 			if (acceptWorker.joinable())
 				listenerWorker = move(acceptWorker);
 		}
@@ -441,23 +500,32 @@ void TCPHandler::FREE()
 	FreeLocked();
 }
 
-void TCPHandler::CreateHandler(SOCKADDR_IN6 client, SOCKADDR_IN6 remote)
+void TCPHandler::CreateHandler(ENDPOINT_ID id, DWORD processId, SOCKADDR_IN6 client, SOCKADDR_IN6 remote)
 {
+	ProcessHandle process(OpenProcess(SYNCHRONIZE, FALSE, processId), CloseHandle);
 	lock_guard<mutex> lock(stateLock);
 	if (listenSocket != INVALID_SOCKET)
-		routes[GetRouteKey(client)] = remote;
+		routes.insert_or_assign(GetRouteKey(client), PendingRoute{ id, remote, move(process) });
 }
 
-bool TCPHandler::DeleteHandler(SOCKADDR_IN6 client)
+bool TCPHandler::DeleteHandler(ENDPOINT_ID id, SOCKADDR_IN6 client)
 {
-	bool removed = false;
+	shared_ptr<TCPConnection> context;
 	{
 		lock_guard<mutex> lock(stateLock);
-		const auto key = GetRouteKey(client);
-		removed = routes.erase(key) != 0;
-		removed = claimedRoutes.erase(key) != 0 || removed;
+		const auto route = routes.find(GetRouteKey(client));
+		if (route != routes.end() && route->second.id == id)
+		{
+			routes.erase(route);
+			return true;
+		}
+		const auto connection = connections.find(id);
+		if (connection != connections.end())
+			context = connection->second;
 	}
 
+	if (context)
+		context->ClientClosed();
 	ReapFinished();
-	return removed;
+	return context != nullptr;
 }

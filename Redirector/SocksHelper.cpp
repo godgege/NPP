@@ -1,4 +1,6 @@
-#include "SocksHelper.h"
+﻿#include "SocksHelper.h"
+
+#include <mswsock.h>
 
 #include "Utils.h"
 
@@ -9,6 +11,12 @@ extern string tgtPassword;
 
 namespace
 {
+	void CancelSocketIo(SOCKET socket)
+	{
+		shutdown(socket, SD_BOTH);
+		CancelIoEx(reinterpret_cast<HANDLE>(socket), nullptr);
+	}
+
 	bool SendAll(SOCKET socket, const char* buffer, int length)
 	{
 		int sent = 0;
@@ -209,6 +217,125 @@ SocksHelper::TCP::~TCP()
 	Stop();
 }
 
+SOCKET SocksHelper::TCP::ConnectToProxy()
+{
+	unique_ptr<void, decltype(&WSACloseEvent)> event(WSACreateEvent(), WSACloseEvent);
+	if (!event)
+	{
+		printf("[Redirector][SocksHelper::TCP::Connect] Create socket event failed: %d\n", WSAGetLastError());
+		return INVALID_SOCKET;
+	}
+
+	ADDRINFOEXW hints{};
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_protocol = IPPROTO_TCP;
+	PADDRINFOEXW resolved = nullptr;
+	OVERLAPPED lookup{};
+	lookup.hEvent = event.get();
+	int error;
+	{
+		lock_guard<mutex> lock(this->stateLock);
+		if (this->stopping)
+			return INVALID_SOCKET;
+		error = GetAddrInfoExW(tgtHost.c_str(), tgtPort.c_str(), NS_ALL, nullptr, &hints, &resolved,
+			nullptr, &lookup, nullptr, &this->pendingLookup);
+	}
+	if (error == WSA_IO_PENDING)
+	{
+		WaitForSingleObject(lookup.hEvent, INFINITE);
+		error = GetAddrInfoExOverlappedResult(&lookup);
+	}
+	unique_ptr<ADDRINFOEXW, decltype(&FreeAddrInfoExW)> addresses(resolved, FreeAddrInfoExW);
+	{
+		lock_guard<mutex> lock(this->stateLock);
+		this->pendingLookup = nullptr;
+		if (this->stopping)
+			return INVALID_SOCKET;
+	}
+	if (error != 0)
+	{
+		printf("[Redirector][SocksHelper::TCP::Connect] Resolve SOCKS5 server failed: %d\n", error);
+		return INVALID_SOCKET;
+	}
+
+	error = WSAEADDRNOTAVAIL;
+	for (auto address = addresses.get(); address != nullptr; address = address->ai_next)
+	{
+		const SOCKET client = socket(address->ai_family, SOCK_STREAM, IPPROTO_TCP);
+		if (client == INVALID_SOCKET)
+		{
+			error = WSAGetLastError();
+			continue;
+		}
+		error = ConnectSocket(client, *address, event.get());
+		if (error == 0)
+			return client;
+
+		closesocket(client);
+		if (error == WSA_OPERATION_ABORTED)
+			return INVALID_SOCKET;
+	}
+
+	printf("[Redirector][SocksHelper::TCP::Connect] Connect to SOCKS5 server failed: %d\n", error);
+	return INVALID_SOCKET;
+}
+
+int SocksHelper::TCP::ConnectSocket(SOCKET client, const ADDRINFOEXW& address, WSAEVENT event)
+{
+	if (address.ai_family == AF_INET6)
+	{
+		int v6only = 0;
+		if (setsockopt(client, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&v6only), sizeof(v6only)) == SOCKET_ERROR)
+			return WSAGetLastError();
+	}
+
+	GUID extension = WSAID_CONNECTEX;
+	LPFN_CONNECTEX connectEx = nullptr;
+	DWORD transferred = 0;
+	if (WSAIoctl(client, SIO_GET_EXTENSION_FUNCTION_POINTER, &extension, sizeof(extension),
+		&connectEx, sizeof(connectEx), &transferred, nullptr, nullptr) == SOCKET_ERROR)
+		return WSAGetLastError();
+
+	// ConnectEx requires a bound socket. Let Windows choose the local address and port.
+	SOCKADDR_IN6 local{};
+	local.sin6_family = static_cast<ADDRESS_FAMILY>(address.ai_family);
+	const int localLength = address.ai_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
+	if (bind(client, reinterpret_cast<const SOCKADDR*>(&local), localLength) == SOCKET_ERROR)
+		return WSAGetLastError();
+
+	WSAResetEvent(event);
+	OVERLAPPED operation{};
+	operation.hEvent = event;
+	int error = 0;
+	{
+		lock_guard<mutex> lock(this->stateLock);
+		if (this->stopping)
+			return WSA_OPERATION_ABORTED;
+		this->pendingSocket = client;
+		if (!connectEx(client, address.ai_addr, static_cast<int>(address.ai_addrlen), nullptr, 0, nullptr, &operation))
+			error = WSAGetLastError();
+	}
+
+	if (error == WSA_IO_PENDING)
+	{
+		DWORD flags = 0;
+		error = WSAGetOverlappedResult(client, &operation, &transferred, TRUE, &flags) ? 0 : WSAGetLastError();
+	}
+	if (error == 0 && setsockopt(client, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, nullptr, 0) == SOCKET_ERROR)
+		error = WSAGetLastError();
+
+	{
+		lock_guard<mutex> lock(this->stateLock);
+		if (this->stopping)
+			error = WSA_OPERATION_ABORTED;
+		if (error != 0)
+			this->pendingSocket = INVALID_SOCKET;
+	}
+	return error;
+}
+
+// 使用 Windows 默认建连和阻塞读写，沿用系统默认探活设置。
+// SOCKS5 协商等待 I/O 完成或取消。由连接生命周期管理退出。
 bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 {
 	if (target == nullptr || (target->sin6_family != AF_INET && target->sin6_family != AF_INET6))
@@ -220,35 +347,20 @@ bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 			return false;
 		if (this->tcpSocket != INVALID_SOCKET)
 			return true;
+		if (this->activeOperations != 0)
+			return false;
 
 		++this->activeOperations;
 	}
 	OperationLease operation(*this);
 
-	SOCKET client = SocksHelper::Connect();
+	SOCKET client = ConnectToProxy();
+	if (client == INVALID_SOCKET)
+		return false;
+
 	bool connected = false;
-	bool permitted = true;
-	if (client != INVALID_SOCKET)
-	{
-		lock_guard<mutex> lock(this->stateLock);
-		if (!this->stopping)
-			this->pendingSocket = client;
-		else
-			permitted = false;
-	}
 	do
 	{
-		if (client == INVALID_SOCKET || !permitted)
-			break;
-
-		DWORD timeout = 4000;
-		if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == SOCKET_ERROR ||
-			setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == SOCKET_ERROR)
-		{
-			printf("[Redirector][SocksHelper::TCP::Connect] Set socket timeout failed: %d\n", WSAGetLastError());
-			break;
-		}
-
 		if (!SocksHelper::Handshake(client))
 			break;
 
@@ -311,17 +423,11 @@ bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 
 	{
 		lock_guard<mutex> lock(this->stateLock);
-		if (this->pendingSocket == client)
-			this->pendingSocket = INVALID_SOCKET;
+		this->pendingSocket = INVALID_SOCKET;
 
 		if (connected && !this->stopping)
 		{
-			if (this->tcpSocket == INVALID_SOCKET)
-			{
-				this->tcpSocket = client;
-				client = INVALID_SOCKET;
-			}
-			connected = this->tcpSocket != INVALID_SOCKET;
+			this->tcpSocket = exchange(client, INVALID_SOCKET);
 		}
 		else
 		{
@@ -335,14 +441,31 @@ bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 	return connected;
 }
 
+void SocksHelper::TCP::CancelConnect()
+{
+	lock_guard<mutex> lock(this->stateLock);
+	if (this->tcpSocket != INVALID_SOCKET)
+		return;
+	this->stopping = true;
+	CancelPendingOperations();
+}
+
 void SocksHelper::TCP::RequestStop()
 {
 	lock_guard<mutex> lock(this->stateLock);
 	this->stopping = true;
 	if (this->tcpSocket != INVALID_SOCKET)
-		shutdown(this->tcpSocket, SD_BOTH);
+		CancelSocketIo(this->tcpSocket);
+	CancelPendingOperations();
+}
+
+// The operation owner waits for completion before clearing these handles.
+void SocksHelper::TCP::CancelPendingOperations()
+{
+	if (this->pendingLookup != nullptr)
+		GetAddrInfoExCancel(&this->pendingLookup);
 	if (this->pendingSocket != INVALID_SOCKET)
-		shutdown(this->pendingSocket, SD_BOTH);
+		CancelSocketIo(this->pendingSocket);
 }
 
 void SocksHelper::TCP::Stop()
@@ -362,6 +485,12 @@ void SocksHelper::TCP::Stop()
 		closesocket(client);
 	if (pending != INVALID_SOCKET && pending != client)
 		closesocket(pending);
+}
+
+bool SocksHelper::TCP::ShutdownSend()
+{
+	lock_guard<mutex> lock(this->stateLock);
+	return !this->stopping && this->tcpSocket != INVALID_SOCKET && shutdown(this->tcpSocket, SD_SEND) == 0;
 }
 
 int SocksHelper::TCP::Send(const char* buffer, int length)

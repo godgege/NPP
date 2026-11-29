@@ -492,7 +492,9 @@ void tcpConnectRequest(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 		addr->sin6_port = tcpListen;
 	}
 
-	TCPHandler::CreateHandler(client, remote);
+	// Connect indication alone does not report tcpClosed for redirected sockets.
+	info->filteringFlag |= NF_FILTER;
+	TCPHandler::CreateHandler(id, info->processId, client, remote);
 	wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "] " << ConvertIP((PSOCKADDR)&client) << " -> " << ConvertIP((PSOCKADDR)&remote) << endl;
 }
 
@@ -554,7 +556,7 @@ void tcpClosed(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 	SOCKADDR_IN6 client;
 	memcpy(&client, info->localAddress, sizeof(SOCKADDR_IN6));
 
-	if (TCPHandler::DeleteHandler(client))
+	if (TCPHandler::DeleteHandler(id, client))
 		printf("[Redirector][EventHandler][tcpClosed][%llu][%lu]\n", id, info->processId);
 }
 

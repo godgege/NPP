@@ -9,8 +9,8 @@ namespace TCPHandler
 	bool INIT();
 	void FREE();
 
-	void CreateHandler(SOCKADDR_IN6 client, SOCKADDR_IN6 remote);
-	bool DeleteHandler(SOCKADDR_IN6 client);
+	void CreateHandler(ENDPOINT_ID id, DWORD processId, SOCKADDR_IN6 client, SOCKADDR_IN6 remote);
+	bool DeleteHandler(ENDPOINT_ID id, SOCKADDR_IN6 client);
 }
 
 #endif

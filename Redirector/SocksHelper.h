@@ -18,8 +18,10 @@ namespace SocksHelper
 		TCP& operator=(const TCP&) = delete;
 
 		bool Connect(PSOCKADDR_IN6 target);
+		void CancelConnect();
 		void RequestStop();
 		void Stop();
+		bool ShutdownSend();
 
 		int Send(const char* buffer, int length);
 		int Read(char* buffer, int length);
@@ -38,6 +40,9 @@ namespace SocksHelper
 			TCP& owner;
 		};
 
+		SOCKET ConnectToProxy();
+		int ConnectSocket(SOCKET client, const ADDRINFOEXW& address, WSAEVENT event);
+		void CancelPendingOperations();
 		bool BeginSocketOperation(SOCKET& socket);
 		void EndSocketOperation();
 
@@ -47,6 +52,7 @@ namespace SocksHelper
 		size_t activeOperations = 0;
 		SOCKET tcpSocket = INVALID_SOCKET;
 		SOCKET pendingSocket = INVALID_SOCKET;
+		HANDLE pendingLookup = nullptr;
 	} *PTCP;
 
 	typedef class UDP

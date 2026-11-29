@@ -62,10 +62,10 @@ Visual Studio 入口为 `NPP.sln`，其中应用和核心工程分别为 `NPP\NP
 本地生成安装包、便携包和更新包：
 
 ```powershell
-.\build-velopack.ps1 -Configuration Release -Version 1.0.0
+.\build-velopack.ps1 -Configuration Release -Version 1.0.0 -PackDir 'release\1.0.0' -OutputDir 'velopack\1.0.0'
 ```
 
-生成结果位于 `velopack\`：
+此命令将这一版的安装包、便携包和更新包放在 `velopack\1.0.0\`：
 
 - `NPP-1.0.0.msi`：正式安装版，文件名包含发布版本号。按机器安装到 `Program Files\NPP`，安装时必须通过管理员权限确认。
 - `NPP-stable-Portable.zip`：便携版。
