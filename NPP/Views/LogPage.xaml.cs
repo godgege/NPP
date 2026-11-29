@@ -1,18 +1,21 @@
-using System.Collections.ObjectModel;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Netch.App.Services;
 using Netch.App.ViewModels;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Netch.App.Views;
 
 public sealed partial class LogPage : Page
 {
-    private const double BottomTolerance = 4;
-    private bool _isPinnedToBottom = true;
-    private bool _isActive;
-    private bool _scrollPending;
-    private ObservableCollection<string>? _observedEntries;
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(500);
+    private readonly DispatcherQueueTimer _refreshTimer;
+    private bool _active;
+    private bool _paused;
+    private long _version = -1;
 
     public LogViewModel ViewModel { get; }
 
@@ -20,99 +23,126 @@ public sealed partial class LogPage : Page
     {
         ViewModel = App.Services.GetRequiredService<LogViewModel>();
         InitializeComponent();
-        Loaded += LogPage_Loaded;
-        Unloaded += LogPage_Unloaded;
+        _refreshTimer = DispatcherQueue.CreateTimer();
+        _refreshTimer.Interval = RefreshInterval;
+        _refreshTimer.Tick += (_, _) => RefreshEntries();
     }
 
-    private async void LogPage_Loaded(object sender, RoutedEventArgs e)
+    private void LogPage_Loaded(object sender, RoutedEventArgs args)
     {
-        if (_isActive)
+        _active = true;
+        if (_paused)
             return;
 
-        _isActive = true;
-        ObserveVisibleEntries();
-        ViewModel.PropertyChanged += ViewModel_PropertyChanged;
-        LogScrollViewer.ViewChanged += LogScrollViewer_ViewChanged;
-
-        await ViewModel.ActivateAsync();
-        if (_isActive)
-            RequestScrollToBottom();
+        RefreshEntries();
+        _refreshTimer.Start();
     }
 
-    private void LogPage_Unloaded(object sender, RoutedEventArgs e)
+    private void LogPage_Unloaded(object sender, RoutedEventArgs args)
     {
-        if (!_isActive)
+        _active = false;
+        _refreshTimer.Stop();
+    }
+
+    private void Filter_Changed(object sender, RoutedEventArgs args)
+    {
+        if (!_active)
             return;
 
-        _isActive = false;
-        StopObservingVisibleEntries();
-        ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
-        LogScrollViewer.ViewChanged -= LogScrollViewer_ViewChanged;
-        ViewModel.Deactivate();
+        RefreshEntries(resetView: true);
     }
 
-    private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void RefreshButton_Click(object sender, RoutedEventArgs args)
     {
-        if (e.PropertyName == nameof(ViewModel.VisibleLogEntries))
+        _paused = !_paused;
+        RefreshButton.Content = _paused ? "继续刷新" : "暂停刷新";
+        if (_paused)
         {
-            ObserveVisibleEntries();
-            _isPinnedToBottom = true;
-            RequestScrollToBottom();
+            _refreshTimer.Stop();
         }
-        else if (e.PropertyName == nameof(ViewModel.ShowAllProcessEvents))
+        else
         {
-            _isPinnedToBottom = true;
-            RequestScrollToBottom();
+            RefreshEntries(resetView: true);
+            _refreshTimer.Start();
         }
     }
 
-    private void ObserveVisibleEntries()
+    private void RefreshEntries(bool resetView = false)
     {
-        StopObservingVisibleEntries();
-        _observedEntries = ViewModel.VisibleLogEntries;
-        _observedEntries.CollectionChanged += LogEntries_CollectionChanged;
-    }
-
-    private void StopObservingVisibleEntries()
-    {
-        if (_observedEntries is null)
+        // Follow the newest events at the top. Let a user reading older rows keep that view.
+        if (!_active || (!resetView && LogScrollViewer.VerticalOffset > 4))
             return;
 
-        _observedEntries.CollectionChanged -= LogEntries_CollectionChanged;
-        _observedEntries = null;
-    }
-
-    private void LogEntries_CollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
-    {
-        if (_isPinnedToBottom)
-            RequestScrollToBottom();
-    }
-
-    private void LogScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
-    {
-        _isPinnedToBottom = IsAtBottom();
-    }
-
-    private void RequestScrollToBottom()
-    {
-        if (_scrollPending || !_isActive)
+        var query = LogQueryBox.Text.Trim();
+        var snapshot = ViewModel.ReadSnapshot(ProcessEventsToggle.IsOn, resetView ? -1 : _version, query);
+        if (snapshot is null)
             return;
 
-        _scrollPending = true;
-        DispatcherQueue.TryEnqueue(() =>
+        _version = snapshot.Version;
+        LogRows.ItemsSource = snapshot.Entries;
+        if (resetView)
+            LogScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+
+        var count = snapshot.Entries.Count;
+        EmptyLogText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyLogText.Text = query.Length == 0 ? "暂无日志" : "没有匹配的日志";
+        LogCount.Text = count == UiLogSink.DisplayLimit ? $"最近 {count} 条 · 最新在前" : $"{count} 条 · 最新在前";
+    }
+
+    private async void LogFileAction_Click(object sender, RoutedEventArgs args)
+    {
+        var button = (Button)sender;
+        var action = button.Tag as string;
+        button.IsEnabled = false;
+        try
         {
-            _scrollPending = false;
-            if (!_isActive || !_isPinnedToBottom)
+            var path = await Task.Run(() =>
+            {
+                if (action == "Directory")
+                {
+                    Directory.CreateDirectory(ViewModel.LogDirectory);
+                    return ViewModel.LogDirectory;
+                }
+                return ViewModel.FindLatestLogFile();
+            });
+
+            if (path is null)
+            {
+                ShowFileStatus("当前还没有日志文件。", InfoBarSeverity.Informational);
                 return;
+            }
 
-            LogScrollViewer.UpdateLayout();
-            LogScrollViewer.ChangeView(null, LogScrollViewer.ScrollableHeight, null, true);
-            _isPinnedToBottom = true;
-        });
+            if (action == "Copy")
+            {
+                var content = new DataPackage();
+                content.SetText(path);
+                Clipboard.SetContent(content);
+                ShowFileStatus("已复制日志文件路径。", InfoBarSeverity.Success);
+            }
+            else
+            {
+                await Task.Run(() =>
+                {
+                    using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                });
+                FileActionStatus.IsOpen = false;
+            }
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Warning(exception, "Log file action {Action} failed", action);
+            ShowFileStatus("无法打开或复制日志路径，请检查日志目录。", InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
     }
 
-    private bool IsAtBottom()
+    private void ShowFileStatus(string message, InfoBarSeverity severity)
     {
-        return LogScrollViewer.ScrollableHeight - LogScrollViewer.VerticalOffset <= BottomTolerance;
+        FileActionStatus.Severity = severity;
+        FileActionStatus.Message = message;
+        FileActionStatus.IsOpen = true;
     }
 }

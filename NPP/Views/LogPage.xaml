@@ -2,71 +2,136 @@
     x:Class="Netch.App.Views.LogPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    NavigationCacheMode="Required">
+    xmlns:services="using:Netch.App.Services"
+    NavigationCacheMode="Required"
+    Loaded="LogPage_Loaded"
+    Unloaded="LogPage_Unloaded">
 
-    <Grid Padding="22,14,22,20" RowSpacing="10">
+    <Grid Padding="22,14,22,16" RowSpacing="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Height="34">
-            <StackPanel HorizontalAlignment="Right"
-                        Orientation="Horizontal"
-                        Spacing="10">
-                <TextBlock Text="显示所有进程事件"
-                           FontSize="13"
-                           VerticalAlignment="Center" />
-                <ToggleSwitch IsOn="{x:Bind ViewModel.ShowAllProcessEvents, Mode=TwoWay}"
-                              AutomationProperties.Name="显示所有进程事件"
-                              OnContent="开"
-                              OffContent="关"
-                              VerticalAlignment="Center" />
-            </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="打开日志文件" Tag="File" Click="LogFileAction_Click" />
+            <Button Content="打开日志目录" Tag="Directory" Click="LogFileAction_Click" />
+            <Button Content="复制日志路径" Tag="Copy" Click="LogFileAction_Click" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="LogQueryBox"
+                     AutomationProperties.Name="搜索日志"
+                     PlaceholderText="搜索进程名、PID 或错误"
+                     MaxLength="120"
+                     VerticalAlignment="Center"
+                     TextChanged="Filter_Changed" />
+            <ToggleSwitch x:Name="ProcessEventsToggle"
+                          Grid.Column="1"
+                          AutomationProperties.Name="显示进程明细"
+                          OnContent="进程明细"
+                          OffContent="进程明细"
+                          MinWidth="0"
+                          VerticalAlignment="Center"
+                          Toggled="Filter_Changed" />
+            <Button x:Name="RefreshButton"
+                    Grid.Column="2"
+                    Content="暂停刷新"
+                    VerticalAlignment="Center"
+                    Click="RefreshButton_Click" />
         </Grid>
 
-        <Border Grid.Row="1"
-                Padding="12"
+        <InfoBar x:Name="FileActionStatus" Grid.Row="2" IsClosable="True" />
+
+        <Border Grid.Row="3"
                 Background="{ThemeResource ControlFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                 BorderThickness="1"
-                CornerRadius="6">
+                CornerRadius="8">
             <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Border Padding="12,9"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="76" />
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="时间" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="事件" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="2" Text="详情" FontWeight="SemiBold" />
+                    </Grid>
+                </Border>
                 <ScrollViewer x:Name="LogScrollViewer"
-                              Padding="0,4"
-                              Visibility="{x:Bind ViewModel.LogEntriesVisibility, Mode=OneWay}">
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.VisibleLogEntries, Mode=OneWay}">
+                              Grid.Row="1"
+                              HorizontalScrollMode="Disabled"
+                              VerticalScrollBarVisibility="Auto">
+                    <ItemsRepeater x:Name="LogRows">
                         <ItemsRepeater.Layout>
-                            <StackLayout Orientation="Vertical" Spacing="0" />
+                            <StackLayout />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="x:String">
-                                <TextBlock Text="{x:Bind}"
-                                           FontFamily="Consolas"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           Margin="0,2" />
+                            <DataTemplate x:DataType="services:UiLogEntry">
+                                <Grid Padding="12,6" MinHeight="32" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="96" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{x:Bind Time}"
+                                               FontFamily="Consolas"
+                                               FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Category}" FontSize="12" />
+                                    <TextBlock Grid.Column="2"
+                                               Text="{x:Bind Message}"
+                                               FontSize="12"
+                                               TextWrapping="Wrap"
+                                               MaxLines="2"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTipService.ToolTip="{x:Bind RawMessage}" />
+                                </Grid>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
                 </ScrollViewer>
-
-                <StackPanel HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Spacing="10"
-                            Visibility="{x:Bind ViewModel.LoadingVisibility, Mode=OneWay}">
-                    <ProgressRing Width="26" Height="26" IsActive="True" />
-                    <TextBlock Text="正在加载日志…"
-                               FontSize="13"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-
-                <TextBlock Text="暂无日志"
+                <TextBlock x:Name="EmptyLogText"
+                           Grid.Row="1"
+                           Text="暂无日志"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           Visibility="{x:Bind ViewModel.EmptyLogVisibility, Mode=OneWay}" />
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
         </Border>
+
+        <Grid Grid.Row="4" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{x:Bind ViewModel.LogDirectory}"
+                       ToolTipService.ToolTip="{x:Bind ViewModel.LogDirectory}"
+                       TextTrimming="CharacterEllipsis"
+                       IsTextSelectionEnabled="True"
+                       FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="LogCount"
+                       Grid.Column="1"
+                       FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
     </Grid>
 </Page>

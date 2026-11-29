@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Netch.App.Helpers;
 using Netch.App.Services;
@@ -197,10 +196,7 @@ public partial class App : Application
     {
         var logPath = Path.Combine(_appContext.DataRoot, Constants.LogFile);
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-        var liteModeManager = Services.GetRequiredService<LiteModeManager>();
-        var uiSink = new UiLogSink(
-            DispatcherQueue.GetForCurrentThread(),
-            () => liteModeManager.CurrentProcessNames);
+        var uiSink = new UiLogSink();
         _uiLogSink = uiSink;
 
         Log.Logger = new LoggerConfiguration()

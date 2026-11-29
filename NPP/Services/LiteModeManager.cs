@@ -321,7 +321,7 @@ public partial class LiteModeManager : ObservableObject
 
             if (total > 0 && (lastLoggedTotal == 0 || total - lastLoggedTotal >= TrafficLogStepBytes))
             {
-                Log.Information("Redirector traffic: UP {Upload}, DOWN {Download}",
+                Log.Debug("Redirector traffic: UP {Upload}, DOWN {Download}",
                     FormatBytes(upload), FormatBytes(download));
                 lastLoggedTotal = total;
             }

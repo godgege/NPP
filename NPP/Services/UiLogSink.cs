@@ -1,134 +1,140 @@
-using System.Collections.Concurrent;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.ComponentModel;
-using Microsoft.UI.Dispatching;
+using System.Text.RegularExpressions;
 using Serilog.Core;
 using Serilog.Events;
 
 namespace Netch.App.Services;
 
-public class UiLogSink : ILogEventSink
+public sealed class UiLogSink : ILogEventSink
 {
-    private const int MaxEntries = 1000;
-    private const int MaxPendingEntries = 2048;
-    private const int DrainBatchSize = 128;
-    private readonly DispatcherQueue _dispatcher;
-    private readonly Func<IReadOnlyList<string>> _currentProcessNames;
-    private readonly ConcurrentQueue<string> _pendingEntries = new();
-    private readonly BatchObservableCollection<string> _allLogEntries = new();
-    private readonly BatchObservableCollection<string> _defaultLogEntries = new();
-    private int _pendingCount;
-    private int _drainScheduled;
+    internal const int DisplayLimit = 300;
+    private const int HistoryLimit = 1000;
+    private const int PreviewLength = 2048;
+    private const string ProcessEventPrefix = "[Redirector][EventHandler]";
+    private static readonly Regex ProcessEvent = new(
+        @"^\[Redirector\]\[EventHandler\]\[([^\]]+)\]\[(\d+)\](?:\[(\d+)\])?\s*(.*)$",
+        RegexOptions.CultureInvariant);
 
-    public ObservableCollection<string> AllLogEntries => _allLogEntries;
-
-    public ObservableCollection<string> DefaultLogEntries => _defaultLogEntries;
-
-    public ObservableCollection<string> LogEntries => AllLogEntries;
-
-    public UiLogSink(DispatcherQueue dispatcher, Func<IReadOnlyList<string>> currentProcessNames)
-    {
-        _dispatcher = dispatcher;
-        _currentProcessNames = currentProcessNames;
-    }
+    private readonly object _gate = new();
+    private readonly Queue<UiLogEntry> _history = new(HistoryLimit);
+    private readonly Queue<UiLogEntry> _summary = new(HistoryLimit);
+    private long _historyVersion;
+    private long _summaryVersion;
 
     public void Emit(LogEvent logEvent)
     {
-        var message = $"[{logEvent.Timestamp:HH:mm:ss}] {logEvent.RenderMessage()}";
-        _pendingEntries.Enqueue(message);
-        var pendingCount = Interlocked.Increment(ref _pendingCount);
+        logEvent.Properties.TryGetValue("NativeOutput", out var value);
+        var nativeOutput = (value as ScalarValue)?.Value as string;
+        var raw = nativeOutput ?? logEvent.RenderMessage();
+        // The file sink keeps the complete event. Keep large messages cheap to display here.
+        if (raw.Length > PreviewLength)
+            raw = raw[..PreviewLength] + "…";
 
-        while (pendingCount > MaxPendingEntries && _pendingEntries.TryDequeue(out _))
+        var processEvent = raw.StartsWith(ProcessEventPrefix, StringComparison.Ordinal);
+        var nativeIssue = nativeOutput is not null && !processEvent &&
+            (raw.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+             raw.Contains("timeout", StringComparison.OrdinalIgnoreCase) ||
+             raw.Contains("error", StringComparison.OrdinalIgnoreCase));
+        var (category, message) = processEvent
+            ? DescribeProcessEvent(raw)
+            : (nativeIssue ? "代理异常" : DescribeLevel(logEvent.Level), raw);
+        var entry = new UiLogEntry(logEvent.Timestamp.ToString("HH:mm:ss"), category, message, raw);
+
+        lock (_gate)
         {
-            pendingCount = Interlocked.Decrement(ref _pendingCount);
-        }
-
-        ScheduleDrain();
-    }
-
-    private void ScheduleDrain()
-    {
-        if (Interlocked.CompareExchange(ref _drainScheduled, 1, 0) != 0)
-            return;
-
-        if (!_dispatcher.TryEnqueue(DispatcherQueuePriority.Low, DrainPendingEntries))
-            Interlocked.Exchange(ref _drainScheduled, 0);
-    }
-
-    private void DrainPendingEntries()
-    {
-        var allBatch = new List<string>(DrainBatchSize);
-        while (allBatch.Count < DrainBatchSize && _pendingEntries.TryDequeue(out var entry))
-        {
-            Interlocked.Decrement(ref _pendingCount);
-            allBatch.Add(entry);
-        }
-
-        if (allBatch.Count > 0)
-        {
-            var processNames = _currentProcessNames();
-            var defaultBatch = allBatch
-                .Where(entry => ShouldShowInDefaultLog(entry, processNames))
-                .ToArray();
-
-            _allLogEntries.AppendBatch(allBatch, MaxEntries);
-            _defaultLogEntries.AppendBatch(defaultBatch, MaxEntries);
-        }
-
-        Interlocked.Exchange(ref _drainScheduled, 0);
-        if (!_pendingEntries.IsEmpty)
-            ScheduleDrain();
-    }
-
-    private static bool ShouldShowInDefaultLog(string entry, IReadOnlyList<string> processNames)
-    {
-        if (!entry.Contains("[Redirector][EventHandler]", StringComparison.Ordinal))
-            return true;
-
-        if (IsRedirectedTrafficEntry(entry))
-            return true;
-
-        foreach (var name in processNames)
-        {
-            if (entry.Contains(name, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsRedirectedTrafficEntry(string entry)
-    {
-        if (!entry.Contains("[tcpConnectRequest]", StringComparison.Ordinal) &&
-            !entry.Contains("[udpCreated]", StringComparison.Ordinal))
-            return false;
-
-        return !entry.Contains("[!", StringComparison.Ordinal) &&
-               !entry.Contains("[checkBypassName]", StringComparison.Ordinal);
-    }
-
-    private sealed class BatchObservableCollection<T> : ObservableCollection<T>
-    {
-        public void AppendBatch(IEnumerable<T> newItems, int maximumCount)
-        {
-            var changed = false;
-            foreach (var item in newItems)
+            Append(_history, entry);
+            _historyVersion++;
+            if (logEvent.Level >= LogEventLevel.Information || nativeIssue)
             {
-                Items.Add(item);
-                changed = true;
+                Append(_summary, entry);
+                _summaryVersion++;
             }
-
-            var overflow = Items.Count - maximumCount;
-            for (var index = 0; index < overflow; index++)
-                Items.RemoveAt(0);
-
-            if (!changed && overflow <= 0)
-                return;
-
-            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
-            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
     }
+
+    internal LogSnapshot? ReadSnapshot(bool includeProcessEvents, long previousVersion, string query)
+    {
+        long version;
+        UiLogEntry[] entries;
+        lock (_gate)
+        {
+            version = includeProcessEvents ? _historyVersion : _summaryVersion;
+            if (version == previousVersion)
+                return null;
+
+            var buffer = includeProcessEvents ? _history : _summary;
+            entries = buffer.ToArray();
+        }
+
+        // Search the retained history, then give the UI only the latest matching rows.
+        var visible = new List<UiLogEntry>(Math.Min(entries.Length, DisplayLimit));
+        for (var index = entries.Length - 1; index >= 0 && visible.Count < DisplayLimit; index--)
+        {
+            var entry = entries[index];
+            if (query.Length == 0 ||
+                entry.RawMessage.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                entry.Category.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                entry.Message.Contains(query, StringComparison.OrdinalIgnoreCase))
+                visible.Add(entry);
+        }
+        return new LogSnapshot(version, visible);
+    }
+
+    private static void Append(Queue<UiLogEntry> buffer, UiLogEntry entry)
+    {
+        if (buffer.Count == HistoryLimit)
+            buffer.Dequeue();
+        buffer.Enqueue(entry);
+    }
+
+    private static (string Category, string Message) DescribeProcessEvent(string raw)
+    {
+        var match = ProcessEvent.Match(raw);
+        if (!match.Success)
+            return ("进程事件", raw);
+
+        var category = match.Groups[1].Value switch
+        {
+            "tcpConnectRequest" => "TCP 请求",
+            "tcpConnected" => "TCP 连接",
+            "udpCreated" => "UDP 打开",
+            "udpClosed" => "UDP 关闭",
+            _ => "进程事件"
+        };
+        var detail = match.Groups[4].Value;
+        if (detail.StartsWith("[!checkHandleName]", StringComparison.Ordinal))
+        {
+            category = "未命中分流";
+            detail = detail["[!checkHandleName]".Length..].TrimStart();
+        }
+        else if (detail.StartsWith("[checkBypassName]", StringComparison.Ordinal))
+        {
+            category = "绕过分流";
+            detail = detail["[checkBypassName]".Length..].TrimStart();
+        }
+
+        // Keep the executable name visible in the table and the full path in RawMessage.
+        var driveSeparator = detail.IndexOf(":\\", StringComparison.Ordinal);
+        if (driveSeparator > 0 && char.IsAsciiLetter(detail[driveSeparator - 1]) &&
+            detail.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            detail = detail[..(driveSeparator - 1)] + detail[(detail.LastIndexOf('\\') + 1)..];
+
+        var connectionId = match.Groups[2].Value;
+        if (!match.Groups[3].Success)
+            return (category, $"连接 #{connectionId} {detail}".TrimEnd());
+
+        var processId = match.Groups[3].Value;
+        return (category, $"PID {processId} · 连接 #{connectionId} {detail}".TrimEnd());
+    }
+
+    private static string DescribeLevel(LogEventLevel level) => level switch
+    {
+        LogEventLevel.Fatal or LogEventLevel.Error => "错误",
+        LogEventLevel.Warning => "警告",
+        LogEventLevel.Information => "信息",
+        _ => "调试"
+    };
 }
+
+public sealed record UiLogEntry(string Time, string Category, string Message, string RawMessage);
+
+internal sealed record LogSnapshot(long Version, IReadOnlyList<UiLogEntry> Entries);

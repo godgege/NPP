@@ -296,7 +296,11 @@ bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 		}
 
 		if (response[1] != 0x00)
+		{
+			printf("[Redirector][SocksHelper::TCP::Connect] SOCKS5 CONNECT failed: reply 0x%02X\n",
+				static_cast<unsigned int>(static_cast<unsigned char>(response[1])));
 			break;
+		}
 
 		SOCKADDR_IN6 address{};
 		if (!SocksHelper::SplitAddr(client, &address))
