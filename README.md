@@ -67,7 +67,7 @@ Visual Studio 入口为 `NPP.sln`，其中应用和核心工程分别为 `NPP\NP
 
 生成结果位于 `velopack\`：
 
-- `NPP-stable.msi`：正式安装版，按机器安装到 `Program Files\NPP`，安装时必须通过管理员权限确认。
+- `NPP-1.0.0.msi`：正式安装版，文件名包含发布版本号。按机器安装到 `Program Files\NPP`，安装时必须通过管理员权限确认。
 - `NPP-stable-Portable.zip`：便携版。
 - `NPP-1.0.0-stable-full.nupkg`：完整更新包。
 - `releases.stable.json`：更新索引。

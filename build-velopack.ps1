@@ -355,14 +355,23 @@ try {
 
     $publishedAssets = @(Get-Content -Raw -LiteralPath $assetManifestPath | ConvertFrom-Json)
     $administratorAssets = @($publishedAssets | Where-Object { $_.Type -ne 'Installer' })
-    if (-Not ($administratorAssets | Where-Object { $_.Type -eq 'Msi' })) {
-        throw 'Velopack asset manifest does not contain the administrator MSI.'
+    $installerAssets = @($administratorAssets | Where-Object { $_.Type -eq 'Msi' })
+    $machineInstaller = $machineInstallers[0]
+    if ($installerAssets.Count -ne 1 -or $installerAssets[0].RelativeFileName -ne $machineInstaller.Name) {
+        throw 'Velopack asset manifest does not match the administrator MSI.'
     }
+
+    $versionedInstallerName = "$PackId-$Version.msi"
+    if ($machineInstaller.Name -ne $versionedInstallerName) {
+        Rename-Item -LiteralPath $machineInstaller.FullName -NewName $versionedInstallerName
+    }
+    $installerAssets[0].RelativeFileName = $versionedInstallerName
+
     ConvertTo-Json -InputObject $administratorAssets -Compress |
         Set-Content -NoNewline -Encoding UTF8 -LiteralPath $assetManifestPath
 
     Write-Host "Velopack package is ready: $outputPath"
-    Write-Host "Administrator installer (ALLUSERS=1): $($machineInstallers[0].FullName)"
+    Write-Host "Administrator installer (ALLUSERS=1): $(Join-Path $outputPath $versionedInstallerName)"
 }
 finally {
     Pop-Location
