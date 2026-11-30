@@ -1,8 +1,8 @@
 <Page
-    x:Class="Netch.App.Views.LogPage"
+    x:Class="NPP.Views.LogPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:services="using:Netch.App.Services"
+    xmlns:services="using:NPP.Services"
     NavigationCacheMode="Required"
     Loaded="LogPage_Loaded"
     Unloaded="LogPage_Unloaded">

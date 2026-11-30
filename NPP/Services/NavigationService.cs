@@ -1,4 +1,4 @@
-namespace Netch.App.Services;
+namespace NPP.Services;
 
 public interface INavigationService
 {

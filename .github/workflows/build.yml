@@ -31,13 +31,25 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Build NPP
+      - name: Check build numbering and cleanup
         shell: pwsh
-        run: .\build-npp.ps1 -Configuration Release -OutputPath release -PlatformToolset v143
+        run: .\Tests\BuildChecks\Run.ps1
+
+      - name: Build NPP and installers
+        shell: pwsh
+        run: .\scripts\build.ps1 -PlatformToolset v143 -SkipPortableSync
 
       - name: Check SOCKS5 connectivity behavior
         shell: pwsh
         run: dotnet run --project Tests\ConnectivityChecks\ConnectivityChecks.csproj -c Release
+
+      - name: Check node update and rollback behavior
+        shell: pwsh
+        run: dotnet run --project Tests\NodeChecks\NodeChecks.csproj -c Release
+
+      - name: Check current routing and configuration migration
+        shell: pwsh
+        run: dotnet run --project Tests\ModernizationChecks\ModernizationChecks.csproj -c Release
 
       - name: Validate NPP solution
         shell: pwsh
@@ -46,14 +58,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw 'NPP solution validation failed.'
           }
-          if ($projects -notcontains 'NPP\NPP.csproj' -or $projects -notcontains 'NPP.Core\NPP.Core.csproj') {
-            throw 'NPP solution does not contain the aligned NPP projects.'
+          if ($projects -notcontains 'NPP\NPP.csproj' -or
+              $projects -notcontains 'NPP.Routing\NPP.Routing.csproj' -or
+              $projects -notcontains 'NPP.Nodes\NPP.Nodes.csproj') {
+            throw 'NPP solution does not contain the application, routing, and node projects.'
           }
 
       - name: Upload NPP build
         uses: actions/upload-artifact@v4
         with:
           name: NPP-win-x64
-          path: release
+          path: dist
           if-no-files-found: error
           retention-days: 7

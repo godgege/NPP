@@ -1,12 +1,12 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Microsoft.Win32;
-using Netch.App.Models;
+using NPP.Models;
 using Serilog;
 using Windows.Management.Deployment;
 
-namespace Netch.App.Services;
+namespace NPP.Services;
 
 public static class AppDiscoveryService
 {

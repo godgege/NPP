@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>NPP.Modernization.Checks</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\NPP.Routing\NPP.Routing.csproj" />
+    <ProjectReference Include="..\..\NPP.Nodes\NPP.Nodes.csproj" />
+    <Compile Include="..\..\NPP\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
+    <Compile Include="..\..\NPP\Models\ApplicationState.cs" Link="ApplicationState.cs" />
+    <Compile Include="..\..\NPP\Models\ApplicationVersion.cs" Link="ApplicationVersion.cs" />
+  </ItemGroup>
+</Project>

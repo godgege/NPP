@@ -4,86 +4,77 @@
   <img src="NPP/Assets/NPP.png" width="96" alt="NPP icon" />
 </p>
 
-NPP 是一个简洁的 Windows 进程级代理工具。它把能归属到选定进程的 TCP、UDP 及进程自行发出的 DNS 流量转发到一个 SOCKS5 入口，其他进程保持直连。
+简洁的 Windows 进程级代理工具。仅将选定进程的 TCP、UDP 及进程自身 DNS 流量转发到指定 SOCKS5 入口，其余进程保持直连。内置 v2rayN 绿色版用于节点管理，也支持直接使用外部 SOCKS5 代理。
 
-内置完整的 v2rayN 绿色版，并在独立的“代理节点”标签页中嵌入原生界面。节点、订阅、路由和内核设置沿用 v2rayN 自带的操作和默认值。“启动时连接节点”默认开启，会随 NPP 启动 v2rayN 并加载已选节点。关闭后可以在该标签页手动启动。真正退出 NPP 时会一并停止分流和 v2rayN。
+## 快速使用
 
-## 使用
+1. 以管理员权限运行 `NPP.exe`。
+2. 在 **代理节点** 页导入并选择节点（或在 **应用分流** 页填写外部 SOCKS5 地址，默认 `127.0.0.1:10808`）。
+3. 在 **应用分流** 页勾选目标应用，或通过目录查找添加可执行程序。
+4. 点击启动分流。托盘图标绿点表示运行中，红点表示已停止。
 
-1. 运行 `NPP.exe`；进程流量拦截需要管理员权限。
-2. 在“代理节点”标签页导入节点或订阅并选择节点。需要为选中的应用转发流量时，在“应用分流”页填写本地 SOCKS5 地址和端口（默认 `127.0.0.1:10808`）。也可填写已有外部 SOCKS5 代理。
-3. 从“应用列表”选择应用，或用“目录查找”扫描可执行程序。
-4. 点击“检测连通”旁的“已停止 · 启动”开启分流，点击“运行中 · 停止”关闭分流。“启动时开启分流”默认开启，适用于手动打开和开机自启，已有设置采用之前保存的值。应用分流和代理节点可以分别启动。分流状态显示规则是否启用。SOCKS5 入口就绪前，走分流的请求会失败。入口就绪后，应用发起的新请求即可转发。
+> 通过 MSI 安装的版本支持在 **设置 → 更新** 中在线升级；便携版不支持自动更新。
 
-托盘图标右下角的绿色圆点表示代理已开启，红色圆点表示代理未开启；悬停可查看当前状态。
+## 开发与构建
 
-NPP 打开时自动检测“应用分流”页填写的 SOCKS5 入口。启动自检最多持续 20 秒，失败后间隔 2 秒重试，首次连通即停止。从托盘或快捷方式重新打开已有窗口时，会重新检测一次。结果和耗时显示在 SOCKS5 配置区；也可随时点击“高级”旁的“检测连通”重测。更改地址或端口会清除旧结果。
-
-检测先完成无认证 SOCKS5 握手，再经该代理访问 `https://www.gstatic.com/generate_204`，失败时尝试 `https://cp.cloudflare.com/generate_204`。SOCKS5 配置区的圆点表示最近一次检测结果，检测完成后关闭连接。
-
-为保持严格的进程隔离，NPP 不会接管 Windows 共享 DNS Client 服务的全局查询。应用自行发送的 DNS 请求会使用高级设置中的 DNS 服务器；委托给系统服务的查询仍由系统解析，避免把其他进程的 DNS 一并代理。
-
-开启“绕过局域网”时，代理 DNS 使用的 `198.18.0.0/15` 虚拟地址仍会按应用规则分流。
-
-当前版本只配置一个代理入口。若未来需要为不同应用使用不同端口，可在此基础上扩展为多标签页。
-
-## 构建
-
-Visual Studio 入口为 `NPP.sln`，其中应用和核心工程分别为 `NPP\NPP.csproj` 与 `NPP.Core\NPP.Core.csproj`。
-
-首次使用 Visual Studio 构建前，准备客户端资源（正式打包脚本会自动执行此步骤）：
+环境要求：Windows (`win-x64`)、Visual Studio / .NET SDK。
 
 ```powershell
-.\prepare-v2rayn.ps1
-# 也可使用已下载的同版本官方绿色包，脚本会校验 SHA256：
-.\prepare-v2rayn.ps1 -ArchivePath 'C:\path\v2rayN-windows-64-desktop-aot.zip'
+# 一键构建（自动准备资源、编译并输出免安装版 / MSI / 便携包 / 更新包到 dist/<版本>/）
+.\scripts\build.ps1
+
+# 指定版本号构建
+.\scripts\build.ps1 -Version 1.1.14
+
+# 需要重现指定构建编号时（通常无需手动填写）
+.\scripts\build.ps1 -Version 1.1.14 -BuildNumber 123
+
+# 仅准备 v2rayN 客户端资源（首次用 Visual Studio 直接打开 NPP.sln 构建前执行）
+.\NPP.Nodes\V2rayN\prepare.ps1
+
+# 清理构建产物，保留本地构建计数（可加 -WhatIf 预览）
+.\scripts\clean.ps1
 ```
 
-客户端分发资源位于 `Storage\v2rayN\`，构建时完整复制到 `clients\v2rayN\`。版本、下载地址和校验和记录在 `Storage\v2rayN.package.json`；二进制不提交到 Git。运行时使用 NPP 用户数据目录下的 `clients\v2rayN\` 独立副本，节点、订阅和设置保存在其中的 `guiConfigs\`，NPP 更新不会替换这些用户数据。不要直接运行 `Storage` 中的资源副本。
+- **沙盒验证**：构建后直接双击根目录 `NPP-Sandbox.wsb` 即可在 Windows Sandbox 中运行免安装版。
+- **运行测试**：参见 [Tests/README.md](Tests/README.md)。
 
-```powershell
-.\build-npp.ps1 -Configuration Release -OutputPath release -Version 1.0.0
-```
+## 版本与 AI 发版约定
 
-输出的整个 `release\` 目录就是免安装版，保留完整目录结构，直接运行其中的 `NPP.exe`。随附的 .NET/WinUI 运行库、`Redirector.bin`、`nfapi.dll`、`bin\nfdriver.sys` 和 `clients\v2rayN\` 都需一起分发。
+发布版本使用 `主版本.次版本.补丁版本`，根据交付变化决定。普通编译、调试和测试打包不自动递增发布版本。构建编号用于区分同一发布版本下的产物，不能代替自动更新所需的发布版本递增。
 
-构建结束会将最新版同步到固定的 `velopack\NPP-Portable\`，后续始终覆盖该目录，不再按功能创建不同名称的文件夹。也可单独运行 `.\update-portable.ps1` 同步已有的 `release\`。更新前请从沙盒托盘正常退出 NPP，释放 DLL；无需关闭沙盒。
+构建脚本读取工程版本或使用 `-Version` 指定发布版本。每次本地脚本构建分配递增的 Build 编号，程序显示如 `1.1.10（Build 123）`，EXE 的产品版本记录为 `1.1.10+build.123`；安装包和更新包仍使用发布版本，三个工程的版本不会被构建自动改写。
 
-连通检测的本地模拟验证可运行 `dotnet run --project Tests\ConnectivityChecks\ConnectivityChecks.csproj -c Release`，无需真实代理节点。
+本地计数保存在已忽略的 `dist/.build-number` 中，`clean.ps1` 会保留它；失败构建占用的编号不复用。CI 使用 GitHub Run ID，重跑时追加尝试次数，也可通过 `-BuildNumber` 显式指定。构建期间会锁定计数文件，避免并发构建或清理覆盖产物。VS 直接编译不自动分配 Build 编号。
 
-## 沙盒验证（免安装）
+| 升级位置 | 判断依据 | 示例 |
+| --- | --- | --- |
+| 补丁版本 | 修复问题、改善性能或小幅调整界面，保持现有功能与配置兼容 | `1.1.10 → 1.1.11` |
+| 次版本 | 新增用户可用功能，同时保持现有使用方式和配置兼容 | `1.1.10 → 1.2.0` |
+| 主版本 | 对使用方式、配置或支持平台作出破坏兼容的改变，无法透明迁移 | `1.1.10 → 2.0.0` |
 
-在本机双击 `NPP-Sandbox.wsb`，配置会以只读方式将最新 `release\` 映射到沙盒桌面的 `NPP-Portable` 文件夹，并在资源管理器中选中目录内的 `NPP-Portable.lnk`。双击快捷方式即可运行，无需查找 EXE 或安装 MSI。修改共享配置后，需关闭原沙盒并重新打开该 `.wsb` 才会采用新的映射。
+多种变化同时存在时，按最高等级升级；升级主版本或次版本时，后面的版本位归零。代码量大、目录重构、内部实现或依赖变化本身不构成升级主版本的理由；配置结构变化但能透明迁移时，也不因此升级主版本。
 
-对于已经打开且仍使用 `NPP-Package` 共享目录的沙盒，刷新文件夹，双击共享目录顶层的 `NPP-Portable.lnk` 即可。固定的 `NPP-Portable\` 文件夹内也有同名入口；不会创建桌面快捷方式或启动脚本。
+AI 执行发版前必须阅读本节，并依次完成：
 
-## Velopack 打包与更新
+1. 以上一次正式发布及其 Git 标签为基准，检查至当前代码的全部未发布改动，包括待提交修改。
+2. 根据实际用户影响和兼容性分级，给出“旧版本 → 新版本”及具体依据；兼容性不明确时先核实，不凭改动量猜测。
+3. 用户明确指定版本或产品里程碑（例如“这一版是 2.0”）时，以用户要求为准。技术变更分级不能代替产品里程碑决策。
+4. 发版时同步三个工程的版本，确保程序、安装包、更新包和发布标签使用同一个版本。仅运行构建脚本不代表发版；构建或检查失败时不发布该版本。
 
-本地生成安装包、便携包和更新包：
+## 仓库结构
 
-```powershell
-.\build-velopack.ps1 -Configuration Release -Version 1.0.0 -PackDir 'release\1.0.0' -OutputDir 'velopack\1.0.0'
-```
+- `NPP/`：桌面主程序与界面
+- [`NPP.Routing/`](NPP.Routing/README.md)：应用分流、连通检测与原生驱动组件
+- [`NPP.Nodes/`](NPP.Nodes/README.md)：内置 v2rayN 节点客户端集成
+- [`Tests/`](Tests/README.md)：自动化测试与检查脚本
+- `scripts/`：构建、清理与沙盒脚本
+- `dist/`：按版本号归档的发布产物（本地生成，不提交 Git）
 
-此命令将这一版的安装包、便携包和更新包放在 `velopack\1.0.0\`：
+## 配置与数据
 
-- `NPP-1.0.0.msi`：正式安装版，文件名包含发布版本号。按机器安装到 `Program Files\NPP`，安装时必须通过管理员权限确认。
-- `NPP-stable-Portable.zip`：便携版。
-- `NPP-1.0.0-stable-full.nupkg`：完整更新包。
-- `releases.stable.json`：更新索引。
-
-打包脚本会校验 MSI 的 `ALLUSERS=1`，并移除 Velopack 同时生成的按用户 `Setup.exe`，防止误发不具备管理员安装范围的安装器。
-
-通过 MSI 安装的版本可在“设置 → 更新”中检查、下载并重启应用更新。便携版或直接从调试输出目录运行的版本不受 Velopack 安装管理，更新区会明确显示不可用。
-
-GitHub Actions 在推送新的 SemVer 标签后按 `vpk download github → vpk pack → vpk upload github` 发布；`1.0.0` 是 NPP 的首个正式版本，从第二个版本开始会自动利用 `stable` 渠道的上一 full 包生成 delta。
-
-## 发布注意
-
-正式分发使用管理员 MSI；应用本体也会请求管理员权限。发布前应为应用、MSI 和更新包配置可信 Windows 代码签名，并在干净系统上验证安装、更新、便携运行与卸载。
+当前代码使用 `NPP.*` 命名空间。设置按 `routing`、`nodes` 分组，普通运行保存在 `%LOCALAPPDATA%\NPP\data\settings.json`。首次启动会复制已有数据、一次性导入设置并保留原文件备份，之后只使用新模型；便携版使用自己的数据目录。详见 [设置与数据说明](NPP/Configuration/README.md)。
 
 ## License
 
-NPP 基于 Netch 项目演进，遵循 [GPLv3](LICENSE)。
-
-随附的 [v2rayN](https://github.com/2dust/v2rayN) 遵循 GPLv3，许可证位于 `Storage/v2rayN.LICENSE`，对应源码地址记录在 `Storage/v2rayN.package.json`。随绿色包附带的各内核及数据文件保留其上游许可。
+基于 Netch 演进，遵循 [GPLv3](LICENSE)。随附的 [v2rayN](https://github.com/2dust/v2rayN) 同样遵循 GPLv3（见 `NPP.Nodes/V2rayN/v2rayN.LICENSE`）。

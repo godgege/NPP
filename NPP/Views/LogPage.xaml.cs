@@ -3,11 +3,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Netch.App.Services;
-using Netch.App.ViewModels;
+using NPP.Services;
+using NPP.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 
-namespace Netch.App.Views;
+namespace NPP.Views;
 
 public sealed partial class LogPage : Page
 {

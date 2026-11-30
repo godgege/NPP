@@ -2,7 +2,7 @@
   <Networking>Default</Networking>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>D:\_my\github\NPP\release</HostFolder>
+      <HostFolder>D:\_my\github\NPP\dist\1.1.14\NPP</HostFolder>
       <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\NPP-Portable</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>

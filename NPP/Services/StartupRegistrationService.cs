@@ -1,27 +1,28 @@
+using NPP.Models;
 using System.Security.Principal;
 using Microsoft.Win32;
 using Microsoft.Win32.TaskScheduler;
 
-namespace Netch.App.Services;
+namespace NPP.Services;
 
 public sealed class StartupRegistrationService
 {
     private const string RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string CurrentTaskNamePrefix = "NPP Startup";
 
-    private static readonly string[] LegacyRegistryValueNames = ["NPP", "Netch"];
-    private static readonly string[] LegacyTaskNames = ["NPP Startup", "Netch Startup"];
+    private static readonly string[] PreviousRegistryValueNames = ["NPP"];
+    private static readonly string[] PreviousTaskNames = ["NPP Startup"];
 
     public const string StartupArgument = "--startup";
 
-    private readonly NetchAppContext _appContext;
+    private readonly ApplicationState _appState;
     private readonly string _currentUserAccount;
     private readonly string _currentUserSid;
     private readonly string _taskName;
 
-    public StartupRegistrationService(NetchAppContext appContext)
+    public StartupRegistrationService(ApplicationState appState)
     {
-        _appContext = appContext;
+        _appState = appState;
 
         using var identity = WindowsIdentity.GetCurrent();
         _currentUserSid = identity.User?.Value
@@ -52,9 +53,9 @@ public sealed class StartupRegistrationService
                    definition.Principal.LogonType == TaskLogonType.InteractiveToken &&
                    IsCurrentUser(definition.Principal.UserId) &&
                    IsCurrentUser(trigger.UserId) &&
-                   PathsEqual(action.Path, _appContext.NetchExecutable) &&
+                   PathsEqual(action.Path, _appState.ExecutablePath) &&
                    string.Equals(action.Arguments?.Trim(), StartupArgument, StringComparison.Ordinal) &&
-                   PathsEqual(action.WorkingDirectory, _appContext.NetchDir);
+                   PathsEqual(action.WorkingDirectory, _appState.ApplicationDirectory);
         }
     }
 
@@ -62,18 +63,18 @@ public sealed class StartupRegistrationService
     {
         if (enabled)
         {
-            // Keep the legacy registration intact until the replacement has
+            // Keep the previous registration intact until the replacement has
             // been created successfully, so a transient Task Scheduler error
             // cannot silently remove the user's only startup path.
             RegisterOrUpdateTask();
-            CleanupLegacyRunEntries();
-            CleanupLegacyTasks();
+            CleanupPreviousRunEntries();
+            CleanupPreviousTasks();
             return;
         }
 
         DeleteTask(_taskName);
-        CleanupLegacyRunEntries();
-        CleanupLegacyTasks();
+        CleanupPreviousRunEntries();
+        CleanupPreviousTasks();
     }
 
     public void Reconcile(bool enabled)
@@ -81,16 +82,16 @@ public sealed class StartupRegistrationService
         if (!enabled)
         {
             DeleteTask(_taskName);
-            CleanupLegacyRunEntries();
-            CleanupLegacyTasks();
+            CleanupPreviousRunEntries();
+            CleanupPreviousTasks();
             return;
         }
 
         if (!IsRegistered)
             RegisterOrUpdateTask();
 
-        CleanupLegacyRunEntries();
-        CleanupLegacyTasks();
+        CleanupPreviousRunEntries();
+        CleanupPreviousTasks();
     }
 
     private void RegisterOrUpdateTask()
@@ -108,9 +109,9 @@ public sealed class StartupRegistrationService
             UserId = _currentUserAccount
         });
         definition.Actions.Add(new ExecAction(
-            _appContext.NetchExecutable,
+            _appState.ExecutablePath,
             StartupArgument,
-            _appContext.NetchDir));
+            _appState.ApplicationDirectory));
 
         definition.Settings.AllowDemandStart = true;
         definition.Settings.DisallowStartIfOnBatteries = false;
@@ -132,19 +133,19 @@ public sealed class StartupRegistrationService
             TaskLogonType.InteractiveToken);
     }
 
-    private static void CleanupLegacyRunEntries()
+    private static void CleanupPreviousRunEntries()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RegistryPath, writable: true);
         if (key is null)
             return;
 
-        foreach (var valueName in LegacyRegistryValueNames)
+        foreach (var valueName in PreviousRegistryValueNames)
             key.DeleteValue(valueName, throwOnMissingValue: false);
     }
 
-    private static void CleanupLegacyTasks()
+    private static void CleanupPreviousTasks()
     {
-        foreach (var taskName in LegacyTaskNames)
+        foreach (var taskName in PreviousTaskNames)
             DeleteTask(taskName);
     }
 

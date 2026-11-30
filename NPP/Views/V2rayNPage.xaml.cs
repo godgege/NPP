@@ -1,11 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Netch.App.Services;
+using NPP.Nodes.V2rayN;
 using Serilog;
 using WinRT.Interop;
 
-namespace Netch.App.Views;
+namespace NPP.Views;
 
 public sealed partial class V2rayNPage : Page
 {
@@ -28,7 +28,7 @@ public sealed partial class V2rayNPage : Page
         _active = true;
         _client.StateChanged += Client_StateChanged;
         UpdateState();
-        if (NetchAppContext.Current?.Settings.StartEmbeddedClientWhenOpened == true)
+        if (App.State?.Settings.Nodes.AutoStart == true)
             _ = StartClientAsync();
         if (!_updateChecked)
             _ = CheckForUpdateAsync();

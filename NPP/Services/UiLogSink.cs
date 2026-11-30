@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using Serilog.Core;
 using Serilog.Events;
 
-namespace Netch.App.Services;
+namespace NPP.Services;
 
 public sealed class UiLogSink : ILogEventSink
 {

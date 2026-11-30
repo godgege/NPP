@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 
-namespace Netch.App.Models;
+namespace NPP.Models;
 
 public sealed class BulkObservableCollection<T> : ObservableCollection<T>
 {

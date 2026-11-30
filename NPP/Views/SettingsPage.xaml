@@ -1,5 +1,5 @@
 <Page
-    x:Class="Netch.App.Views.SettingsPage"
+    x:Class="NPP.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     NavigationCacheMode="Required"
@@ -244,7 +244,7 @@
                                 <ToggleSwitch Grid.Column="1"
                                               AutomationProperties.Name="启动时开启分流"
                                               Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.StartWhenOpened, Mode=TwoWay}" />
+                                              IsOn="{x:Bind ViewModel.StartRoutingOnLaunch, Mode=TwoWay}" />
                             </Grid>
                         </Border>
 
@@ -262,7 +262,7 @@
                                               AutomationProperties.Name="启动时连接节点"
                                               ToolTipService.ToolTip="下次启动 NPP 时自动启动内置 v2rayN"
                                               Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.StartEmbeddedClientWhenOpened, Mode=TwoWay}" />
+                                              IsOn="{x:Bind ViewModel.StartNodesOnLaunch, Mode=TwoWay}" />
                             </Grid>
                         </Border>
                     </Grid>

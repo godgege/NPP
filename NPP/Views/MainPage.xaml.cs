@@ -4,11 +4,11 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.ComponentModel;
-using Netch.App.Models;
-using Netch.App.ViewModels;
-using Netch.App.Services;
+using NPP.Models;
+using NPP.ViewModels;
+using NPP.Services;
 
-namespace Netch.App.Views;
+namespace NPP.Views;
 
 public sealed partial class MainPage : Page, INotifyPropertyChanged
 {

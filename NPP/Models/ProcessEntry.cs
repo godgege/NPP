@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 
-namespace Netch.App.Models;
+namespace NPP.Models;
 
 public partial class ProcessEntry : ObservableObject
 {

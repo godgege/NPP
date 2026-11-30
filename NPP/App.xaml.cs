@@ -1,231 +1,122 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
-using Netch.App.Helpers;
-using Netch.App.Services;
-using Netch.App.ViewModels;
-using Netch.App.Views;
-using Netch.Controllers;
-using Netch.Interfaces;
-using Netch.Services;
-using Netch.Utils;
+using NPP.Configuration;
+using NPP.Helpers;
+using NPP.Models;
+using NPP.Nodes;
+using NPP.Nodes.V2rayN;
+using NPP.Routing;
+using NPP.Services;
+using NPP.ViewModels;
+using NPP.Views;
 using Serilog;
 
-namespace Netch.App;
+namespace NPP;
 
 public partial class App : Application
 {
     public static IServiceProvider Services { get; private set; } = null!;
-
     public static MainWindow MainWindow { get; private set; } = null!;
-
+    public static ApplicationState State { get; private set; } = null!;
     public static UiLogSink? UiLogSink { get; private set; }
-
-    private readonly NetchAppContext _appContext;
-    private UiLogSink? _uiLogSink;
     private CancellationTokenSource? _activationListenerCts;
 
     public App()
     {
         InitializeComponent();
-
-        _appContext = InitializeAppContext();
-        NetchAppContext.Current = _appContext;
-
-        Services = ConfigureServices(_appContext);
-
-        InitializeLogging();
-        UiLogSink = _uiLogSink;
+        var executable = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var applicationDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory;
+        Environment.CurrentDirectory = applicationDirectory;
+        var dataDirectory = Configuration.ApplicationData.Resolve(applicationDirectory,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        State = new ApplicationState(applicationDirectory, executable, dataDirectory);
+        Services = ConfigureServices();
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
         {
-            await InitializeStartupStateAsync();
+            await Task.Run(() => Configuration.ApplicationData.Prepare(State.ApplicationDirectory,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+            InitializeLogging();
+            await Services.GetRequiredService<SettingsStore>().LoadAsync();
+            if (!State.Settings.Language.Equals("System", StringComparison.OrdinalIgnoreCase))
+                Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = State.Settings.Language;
+            try { Services.GetRequiredService<StartupRegistrationService>().Reconcile(State.Settings.RunAtStartup); }
+            catch (Exception exception) { Log.Warning(exception, "Unable to reconcile the Windows startup task"); }
         }
-        catch (Exception e)
+        catch (Exception exception)
         {
-            Log.Fatal(e, "NPP startup initialization failed");
+            if (UiLogSink is null)
+            {
+                try { InitializeLogging(); }
+                catch { /* The original failure is retained when the data directory cannot be written. */ }
+            }
+            Log.Fatal(exception, "NPP startup initialization failed");
             Environment.Exit(-1);
             return;
         }
 
         MainWindow = new MainWindow();
-        if (_appContext.Settings.MinimizeWhenStarted)
-            MainWindow.MinimizeToTray();
-        else
-            MainWindow.Activate();
+        if (State.Settings.MinimizeWhenStarted) MainWindow.MinimizeToTray();
+        else MainWindow.Activate();
         StartActivationListener();
-        try
+        try { await MainWindow.RunStartupActionsAsync(); }
+        catch (Exception exception)
         {
-            await MainWindow.RunStartupActionsAsync();
-        }
-        catch (Exception e)
-        {
-            Log.Error(e, "Startup actions failed");
-            MainWindow.ShowNotification($"启动操作失败：{e.Message}", isInfo: false);
+            Log.Error(exception, "Startup actions failed");
+            MainWindow.ShowNotification($"启动操作失败：{exception.Message}", isInfo: false);
         }
     }
 
     private void StartActivationListener()
     {
-        var cts = new CancellationTokenSource();
-        _activationListenerCts = cts;
-        MainWindow.Closed += (_, _) =>
-        {
-            cts.Cancel();
-            _activationListenerCts = null;
-        };
-
+        var cancellation = new CancellationTokenSource();
+        _activationListenerCts = cancellation;
+        MainWindow.Closed += (_, _) => { cancellation.Cancel(); _activationListenerCts = null; };
         _ = Task.Run(() =>
         {
-            var handles = new[] { Program.ActivationEvent, cts.Token.WaitHandle };
+            var handles = new[] { Program.ActivationEvent, cancellation.Token.WaitHandle };
             while (WaitHandle.WaitAny(handles) == 0)
                 MainWindow.DispatcherQueue.TryEnqueue(MainWindow.ActivateFromSecondaryInstance);
         });
     }
 
-    private static NetchAppContext InitializeAppContext()
-    {
-        var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-        var dir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
-        var dataRoot = ResolveDataRoot(dir);
-
-        Environment.CurrentDirectory = dir;
-        Directory.CreateDirectory(dataRoot);
-        MigrateWritableData(dir, dataRoot);
-
-        return new NetchAppContext
-        {
-            NetchDir = dir,
-            NetchExecutable = exePath,
-            DataRoot = dataRoot
-        };
-    }
-
-    private static string ResolveDataRoot(string applicationDirectory)
-    {
-        // Velopack portable builds run the real executable from <root>\current
-        // and place a .portable marker in <root>. Keep portable settings beside
-        // that stable root so an update can replace current without losing data.
-        var parentDirectory = Directory.GetParent(applicationDirectory)?.FullName;
-        if (parentDirectory is not null &&
-            File.Exists(Path.Combine(parentDirectory, ".portable")))
-        {
-            return parentDirectory;
-        }
-
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NetchX",
-            "NPP");
-    }
-
-    private static void MigrateWritableData(string applicationDirectory, string dataRoot)
-    {
-        if (Path.GetFullPath(applicationDirectory)
-            .Equals(Path.GetFullPath(dataRoot), StringComparison.OrdinalIgnoreCase))
-            return;
-
-        foreach (var directoryName in new[] { "data", "logging", "mode" })
-        {
-            var source = Path.Combine(applicationDirectory, directoryName);
-            var destination = Path.Combine(dataRoot, directoryName);
-            if (!Directory.Exists(source))
-                continue;
-
-            try
-            {
-                foreach (var sourceFile in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-                {
-                    var relativePath = Path.GetRelativePath(source, sourceFile);
-                    var destinationFile = Path.Combine(destination, relativePath);
-                    if (File.Exists(destinationFile))
-                        continue;
-
-                    Directory.CreateDirectory(Path.GetDirectoryName(destinationFile)!);
-                    File.Copy(sourceFile, destinationFile, overwrite: false);
-                }
-            }
-            catch (Exception e)
-            {
-                System.Diagnostics.Debug.WriteLine($"NPP data migration skipped for {directoryName}: {e.Message}");
-            }
-        }
-    }
-
-    private static IServiceProvider ConfigureServices(NetchAppContext appContext)
+    private static IServiceProvider ConfigureServices()
     {
         var services = new ServiceCollection();
-
-        // Core context
-        services.AddSingleton(appContext);
-
-        // Core services
-        services.AddSingleton<IStatusReporter, StatusReporterService>();
-        services.AddSingleton<INotificationService, NotificationServiceImpl>();
-        services.AddSingleton<IModeListManager, ModeListManagerService>();
-        services.AddSingleton<IWindowActivator, WindowActivatorService>();
-        services.AddSingleton<MainController>();
-        services.AddSingleton<LiteModeManager>();
+        services.AddSingleton(State);
+        services.AddSingleton<SettingsStore>();
+        services.AddSingleton<IRoutingBackend>(_ => new NativeProcessRedirector(State.ApplicationDirectory,
+            Path.Combine(State.DataDirectory, "clients")));
+        services.AddSingleton<ProcessRouter>();
+        services.AddSingleton<RoutingManager>();
+        var dispatcher = SynchronizationContext.Current
+            ?? throw new InvalidOperationException("Node clients must be configured on the UI thread.");
+        services.AddSingleton(new NodeClientPaths(State.ApplicationDirectory, State.DataDirectory));
         services.AddSingleton<V2rayNUpdateService>();
-        services.AddSingleton<EmbeddedV2rayNService>();
+        services.AddSingleton(provider => new EmbeddedV2rayNService(
+            provider.GetRequiredService<NodeClientPaths>(), provider.GetRequiredService<V2rayNUpdateService>(), dispatcher));
         services.AddSingleton<ProxyConnectivityService>();
         services.AddSingleton<VelopackUpdateService>();
         services.AddSingleton<StartupRegistrationService>();
-        services.AddSingleton<ModeService>();
-        services.AddSingleton<Configuration>();
-        services.AddSingleton<DelayTestHelper>();
-        services.AddSingleton<Bandwidth>();
-
-        // ViewModels
-        // The main proxy configuration and command are window-scoped in practice.
-        // Keep one instance alive so the global title-bar status/action continues
-        // to work while the user views logs or settings.
         services.AddSingleton<MainViewModel>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<LogViewModel>();
-
-        // Navigation
         services.AddSingleton<INavigationService, NavigationService>();
-
         return services.BuildServiceProvider();
     }
 
-    private void InitializeLogging()
+    private static void InitializeLogging()
     {
-        var logPath = Path.Combine(_appContext.DataRoot, Constants.LogFile);
+        var logPath = Path.Combine(State.DataDirectory, ApplicationState.LogFile);
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-        var uiSink = new UiLogSink();
-        _uiLogSink = uiSink;
-
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
-            .WriteTo.Async(a => a.File(logPath,
-                outputTemplate: Constants.OutputTemplate,
+        UiLogSink = new UiLogSink();
+        Log.Logger = new LoggerConfiguration().MinimumLevel.Debug()
+            .WriteTo.Async(writer => writer.File(logPath, outputTemplate: ApplicationState.LogTemplate,
                 rollingInterval: RollingInterval.Day))
-            .WriteTo.Sink(uiSink)
-            .CreateLogger();
-
+            .WriteTo.Sink(UiLogSink).CreateLogger();
         StdoutRedirector.StartRedirecting();
-    }
-
-    private async Task InitializeStartupStateAsync()
-    {
-        var config = Services.GetRequiredService<Configuration>();
-        await config.LoadAsync();
-
-        try
-        {
-            Services.GetRequiredService<StartupRegistrationService>()
-                .Reconcile(_appContext.Settings.RunAtStartup);
-        }
-        catch (Exception e)
-        {
-            Log.Warning(e, "Failed to reconcile the Windows startup task");
-        }
-
-        i18N.Load(_appContext.Settings.Language);
-        ModeHelper.ModeBaseDirectory = Path.Combine(_appContext.DataRoot, "mode");
     }
 }

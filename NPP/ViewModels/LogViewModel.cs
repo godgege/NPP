@@ -1,14 +1,15 @@
-using Netch.App.Services;
+using NPP.Models;
+using NPP.Services;
 
-namespace Netch.App.ViewModels;
+namespace NPP.ViewModels;
 
 public sealed class LogViewModel
 {
     private readonly string _logFilePattern;
 
-    public LogViewModel(NetchAppContext context)
+    public LogViewModel(ApplicationState context)
     {
-        var logPath = Path.Combine(context.DataRoot, Constants.LogFile);
+        var logPath = Path.Combine(context.DataDirectory, ApplicationState.LogFile);
         LogDirectory = Path.GetDirectoryName(logPath)!;
         _logFilePattern = Path.GetFileNameWithoutExtension(logPath) + "*" + Path.GetExtension(logPath);
     }

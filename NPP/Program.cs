@@ -1,8 +1,8 @@
 using Microsoft.UI.Dispatching;
-using Netch.App.Services;
+using NPP.Services;
 using Velopack;
 
-namespace Netch.App;
+namespace NPP;
 
 public static class Program
 {

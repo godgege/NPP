@@ -3,12 +3,13 @@ using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using NPP.Models;
 using Serilog;
 using Velopack;
 using Velopack.Exceptions;
 using Velopack.Sources;
 
-namespace Netch.App.Services;
+namespace NPP.Services;
 
 public enum AppUpdateStage
 {
@@ -34,7 +35,7 @@ public sealed class VelopackUpdateService : ObservableObject, IDisposable
 
     private readonly DispatcherQueue? _dispatcherQueue;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
-    private readonly string _fallbackVersion;
+    private readonly ApplicationVersion _applicationVersion;
 
     private UpdateManager? _updateManager;
     private UpdateInfo? _updateInfo;
@@ -49,7 +50,7 @@ public sealed class VelopackUpdateService : ObservableObject, IDisposable
     public VelopackUpdateService()
     {
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
-        _fallbackVersion = ReadEntryAssemblyVersion();
+        _applicationVersion = ApplicationVersion.FromAssembly(Assembly.GetEntryAssembly());
 
         try
         {
@@ -59,7 +60,7 @@ public sealed class VelopackUpdateService : ObservableObject, IDisposable
                 "Velopack update service initialized: installed={IsInstalled}, portable={IsPortable}, version={CurrentVersion}",
                 manager.IsInstalled,
                 manager.IsPortable,
-                manager.CurrentVersion?.ToString() ?? _fallbackVersion);
+                _applicationVersion.Format(manager.CurrentVersion?.ToString()));
 
             if (!manager.IsInstalled)
             {
@@ -106,8 +107,7 @@ public sealed class VelopackUpdateService : ObservableObject, IDisposable
     {
         get
         {
-            var version = _updateManager?.CurrentVersion?.ToString() ?? _fallbackVersion;
-            return $"当前版本 {version}";
+            return $"当前版本 {_applicationVersion.Format(_updateManager?.CurrentVersion?.ToString())}";
         }
     }
 
@@ -448,21 +448,6 @@ public sealed class VelopackUpdateService : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CancelVisibility));
         OnPropertyChanged(nameof(IsBusy));
         OnPropertyChanged(nameof(CanRetryDownload));
-    }
-
-    private static string ReadEntryAssemblyVersion()
-    {
-        var assembly = Assembly.GetEntryAssembly();
-        var informationalVersion = assembly?
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-            .InformationalVersion;
-
-        if (!string.IsNullOrWhiteSpace(informationalVersion))
-        {
-            return informationalVersion.Split('+', 2)[0];
-        }
-
-        return assembly?.GetName().Version?.ToString(3) ?? "未知";
     }
 
     private void ThrowIfDisposed()

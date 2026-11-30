@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Serilog" Version="2.12.0" />
+    <Compile Include="..\..\NPP.Nodes\NodeClientPaths.cs" Link="NodeClientPaths.cs" />
+    <Compile Include="..\..\NPP.Nodes\V2rayN\V2rayNUpdateService.cs" Link="V2rayNUpdateService.cs" />
+  </ItemGroup>
+</Project>

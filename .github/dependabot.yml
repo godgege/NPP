@@ -9,15 +9,11 @@ updates:
 
   - package-ecosystem: "nuget"
     directory: "/"
-    schedule:
-      interval: "daily"
-      time: "00:00"
-      timezone: "Asia/Shanghai"
-    labels:
-      - "automatic"
-
-  - package-ecosystem: "gomod"
-    directory: "/"
+    exclude-paths:
+      - ".old/**"
+      - "dist/**"
+      - "Tests/results/**"
+      - "NPP.Nodes/V2rayN/client/**"
     schedule:
       interval: "daily"
       time: "00:00"

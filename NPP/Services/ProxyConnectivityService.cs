@@ -1,9 +1,10 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI;
 using Microsoft.UI.Xaml.Media;
+using NPP.Routing.Connectivity;
 using Serilog;
 
-namespace Netch.App.Services;
+namespace NPP.Services;
 
 public enum ConnectionHealthState { Unknown, Checking, Connected, Failed }
 

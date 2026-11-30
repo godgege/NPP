@@ -3,7 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
-namespace Netch.App.Helpers;
+namespace NPP.Helpers;
 
 internal static class TrayIconFactory
 {

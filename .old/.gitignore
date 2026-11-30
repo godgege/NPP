@@ -1,0 +1,7 @@
+/release/
+/velopack/
+/packages/
+/TestResults/
+/Other/build/
+/Other/*/src/
+/Other/_Archive/*/src/

@@ -9,23 +9,22 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using Netch.App.Models;
-using Netch.App.Services;
-using Netch.Enums;
-using Netch.Models;
-using Netch.Utils;
+using NPP.Models;
+using NPP.Services;
+using NPP.Routing;
+using NPP.Configuration;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
-namespace Netch.App.ViewModels;
+namespace NPP.ViewModels;
 
 public partial class MainViewModel : ObservableObject, IDisposable
 {
     private const string AppSourcePrefix = "app|";
     private const string DirectorySourcePrefix = "directory|";
-    private readonly NetchAppContext _appContext;
-    private readonly LiteModeManager _liteModeManager;
-    private readonly Configuration _configuration;
+    private readonly ApplicationState _appState;
+    private readonly RoutingManager _routingManager;
+    private readonly SettingsStore _settingsStore;
     private const string Socks5Protocol = "SOCKS5";
     private List<InstalledApp> _allApps = new();
     private CancellationTokenSource? _saveCts;
@@ -100,23 +99,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<string> ProxyProtocols { get; } = [Socks5Protocol];
 
-    public State CurrentState => _liteModeManager.CurrentState;
+    public RoutingState CurrentState => _routingManager.CurrentState;
 
-    public string StatusText => _liteModeManager.StatusText;
+    public string StatusText => _routingManager.StatusText;
 
     public string RoutingButtonText => CurrentState switch
     {
-        State.Waiting or State.Stopped => "已停止 · 启动",
-        State.Started => "运行中 · 停止",
-        State.Starting => "启动中…",
-        State.Stopping => "停止中…",
+        RoutingState.Stopped => "已停止 · 启动",
+        RoutingState.Running => "运行中 · 停止",
+        RoutingState.Starting => "启动中…",
+        RoutingState.Stopping => "停止中…",
         _ => "状态未知"
     };
 
     public Brush RoutingStatusBrush => new SolidColorBrush(CurrentState switch
     {
-        State.Started => ColorHelper.FromArgb(255, 30, 166, 114),
-        State.Starting or State.Stopping => ColorHelper.FromArgb(255, 224, 151, 42),
+        RoutingState.Running => ColorHelper.FromArgb(255, 30, 166, 114),
+        RoutingState.Starting or RoutingState.Stopping => ColorHelper.FromArgb(255, 224, 151, 42),
         _ => ColorHelper.FromArgb(255, 139, 151, 168)
     });
 
@@ -134,12 +133,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                         _homeInitializationSucceeded &&
                                         !_isShuttingDown &&
                                         !IsApplicationScanning &&
-                                        CurrentState is State.Waiting or State.Stopped;
+                                        CurrentState is RoutingState.Stopped;
 
     private bool CanCommitConfiguration => IsHomeLoaded &&
                                            _homeInitializationSucceeded &&
                                            !_isShuttingDown &&
-                                           CurrentState is State.Waiting or State.Stopped;
+                                           CurrentState is RoutingState.Stopped;
 
     public bool IsHostEditable => CanEditConfiguration && !UseLocalhostOverride;
 
@@ -209,38 +208,38 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                 _homeInitializationSucceeded &&
                                 !_isShuttingDown &&
                                 !IsApplicationScanning &&
-                                _liteModeManager.CanStartStop;
+                                _routingManager.CanStartStop;
 
-    public MainViewModel(NetchAppContext appContext, LiteModeManager liteModeManager, Configuration configuration)
+    public MainViewModel(ApplicationState appState, RoutingManager routingManager, SettingsStore settingsStore)
     {
-        _appContext = appContext;
-        _liteModeManager = liteModeManager;
-        _configuration = configuration;
-        _liteModeManager.PropertyChanged += LiteModeManager_PropertyChanged;
+        _appState = appState;
+        _routingManager = routingManager;
+        _settingsStore = settingsStore;
+        _routingManager.PropertyChanged += RoutingManager_PropertyChanged;
     }
 
     public AdvancedProxySettings GetAdvancedProxySettings()
     {
-        var config = _appContext.Settings.Redirector;
-        var dnsHost = TryNormalizeDnsEndpoint(config.DNSHost, out var normalizedDnsHost)
+        var config = _appState.Settings.Routing.Advanced;
+        var dnsHost = TryNormalizeDnsEndpoint(config.DnsServer, out var normalizedDnsHost)
             ? normalizedDnsHost
-            : new RedirectorConfig().DNSHost;
+            : new RoutingOptions().DnsServer;
 
         return new AdvancedProxySettings(
-            config.FilterUDP,
-            config.FilterParent,
+            config.EnableUdp,
+            config.IncludeChildProcesses,
             config.BypassLan,
             dnsHost);
     }
 
     public static AdvancedProxySettings GetDefaultAdvancedProxySettings()
     {
-        var defaults = new RedirectorConfig();
+        var defaults = new RoutingOptions();
         return new AdvancedProxySettings(
-            defaults.FilterUDP,
-            defaults.FilterParent,
+            defaults.EnableUdp,
+            defaults.IncludeChildProcesses,
             defaults.BypassLan,
-            defaults.DNSHost);
+            defaults.DnsServer);
     }
 
     public async Task SaveAdvancedProxySettingsAsync(AdvancedProxySettings settings)
@@ -251,20 +250,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!TryNormalizeDnsEndpoint(settings.DnsHost, out var normalizedDnsHost))
             throw new ArgumentException("DNS 服务器格式无效，请输入 IP:端口，例如 1.1.1.1:53。IPv6 请使用 [地址]:端口。");
 
-        var config = _appContext.Settings.Redirector;
-        var previousUdp = config.FilterUDP;
-        var previousParent = config.FilterParent;
+        var config = _appState.Settings.Routing.Advanced;
+        var previousUdp = config.EnableUdp;
+        var previousParent = config.IncludeChildProcesses;
         var previousBypassLan = config.BypassLan;
-        var previousDnsHost = config.DNSHost;
+        var previousDnsHost = config.DnsServer;
 
-        config.FilterUDP = settings.EnableUdp;
-        config.FilterParent = settings.IncludeChildProcesses;
+        config.EnableUdp = settings.EnableUdp;
+        config.IncludeChildProcesses = settings.IncludeChildProcesses;
         config.BypassLan = settings.BypassLan;
-        config.DNSHost = normalizedDnsHost;
+        config.DnsServer = normalizedDnsHost;
 
         try
         {
-            await _configuration.SaveOrThrowAsync();
+            await _settingsStore.SaveOrThrowAsync();
             Serilog.Log.Information(
                 "Advanced proxy settings saved: UDP {EnableUdp}, child processes {IncludeChildProcesses}, bypass LAN {BypassLan}, DNS {DnsHost}",
                 settings.EnableUdp,
@@ -274,10 +273,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch
         {
-            config.FilterUDP = previousUdp;
-            config.FilterParent = previousParent;
+            config.EnableUdp = previousUdp;
+            config.IncludeChildProcesses = previousParent;
             config.BypassLan = previousBypassLan;
-            config.DNSHost = previousDnsHost;
+            config.DnsServer = previousDnsHost;
             throw;
         }
     }
@@ -320,13 +319,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _isInitializing = true;
         IsHomeLoading = true;
 
-        var settings = _appContext.Settings;
+        var settings = _appState.Settings;
         SelectedProxyProtocol = Socks5Protocol;
-        UseLocalhostOverride = settings.UseLocalhostOverride;
+        UseLocalhostOverride = settings.Routing.UseLocalhost;
         ProxyHost = UseLocalhostOverride
             ? "127.0.0.1"
-            : string.IsNullOrWhiteSpace(settings.LiteProxyHost) ? "127.0.0.1" : settings.LiteProxyHost.Trim();
-        ProxyPort = string.IsNullOrWhiteSpace(settings.LiteProxyPort) ? "10808" : settings.LiteProxyPort.Trim();
+            : string.IsNullOrWhiteSpace(settings.Routing.ProxyHost) ? "127.0.0.1" : settings.Routing.ProxyHost.Trim();
+        ProxyPort = string.IsNullOrWhiteSpace(settings.Routing.ProxyPort) ? "10808" : settings.Routing.ProxyPort.Trim();
 
         _allApps = [];
         FilteredApps.Clear();
@@ -375,7 +374,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             FilteredApps.Clear();
             ProcessGroups.Clear();
             HomeLoadError = "应用列表加载失败，请检查系统权限后重试";
-            _liteModeManager.StatusText = HomeLoadError;
+            _routingManager.StatusText = HomeLoadError;
             OnPropertyChanged(nameof(SelectedAppsTitle));
             OnPropertyChanged(nameof(AppsSearchPlaceholder));
         }
@@ -388,12 +387,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private HomeInitializationSnapshot CaptureInitializationSnapshot()
     {
-        var settings = _appContext.Settings;
+        var settings = _appState.Settings;
         var savedPaths = new HashSet<string>(
-            settings.SelectedAppPaths ?? [],
+            settings.Routing.ApplicationDirectories ?? [],
             StringComparer.OrdinalIgnoreCase);
         var savedGroups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (sourceKey, processPaths) in settings.LiteProcessGroups ?? [])
+        foreach (var (sourceKey, processPaths) in settings.Routing.ProcessGroups ?? [])
             savedGroups[sourceKey] = [.. processPaths];
 
         return new HomeInitializationSnapshot(savedPaths, savedGroups);
@@ -461,7 +460,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        _liteModeManager.PropertyChanged -= LiteModeManager_PropertyChanged;
+        _routingManager.PropertyChanged -= RoutingManager_PropertyChanged;
         RequestCancellation(_applicationScanCts);
         RequestCancellation(_directoryScanCts);
         RequestCancellation(_saveCts);
@@ -589,10 +588,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             process.IsSelected = false;
 
         ProcessGroups.Clear();
-        var settings = _appContext.Settings;
-        _explicitlyRemovedSourceKeys.UnionWith(settings.LiteProcessGroups.Keys);
-        settings.SelectedAppPaths.Clear();
-        settings.LiteProcessGroups.Clear();
+        var settings = _appState.Settings;
+        _explicitlyRemovedSourceKeys.UnionWith(settings.Routing.ProcessGroups.Keys);
+        settings.Routing.ApplicationDirectories.Clear();
+        settings.Routing.ProcessGroups.Clear();
         OnPropertyChanged(nameof(SelectedAppsTitle));
         _ = SaveSelectionAsync();
         ApplyFilter();
@@ -640,9 +639,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ApplyFilter();
     }
 
-    private void LiteModeManager_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void RoutingManager_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LiteModeManager.CurrentState))
+        if (e.PropertyName == nameof(RoutingManager.CurrentState))
         {
             OnPropertyChanged(nameof(CurrentState));
             OnPropertyChanged(nameof(RoutingButtonText));
@@ -654,16 +653,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
             StartStopCommand.NotifyCanExecuteChanged();
             ScanDirectoryCommand.NotifyCanExecuteChanged();
         }
-        else if (e.PropertyName == nameof(LiteModeManager.StatusText))
+        else if (e.PropertyName == nameof(RoutingManager.StatusText))
         {
             OnPropertyChanged(nameof(StatusText));
         }
-        else if (e.PropertyName == nameof(LiteModeManager.CanStartStop))
+        else if (e.PropertyName == nameof(RoutingManager.CanStartStop))
         {
             OnPropertyChanged(nameof(CanStartStop));
             StartStopCommand.NotifyCanExecuteChanged();
         }
-        else if (e.PropertyName == nameof(LiteModeManager.CurrentProcessNames))
+        else if (e.PropertyName == nameof(RoutingManager.CurrentProcessNames))
         {
             OnPropertyChanged(nameof(StatusText));
         }
@@ -693,7 +692,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ApplicationSelectionStatusText = IsApplicationScanning
                 ? "请等待当前应用扫描完成"
                 : "请先停止代理，再修改应用规则";
-            _liteModeManager.StatusText = ApplicationSelectionStatusText;
+            _routingManager.StatusText = ApplicationSelectionStatusText;
             ApplyFilter();
             return;
         }
@@ -715,7 +714,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         ApplicationSelectionStatusText = $"已移除 {app.Name}";
-        _liteModeManager.StatusText = ApplicationSelectionStatusText;
+        _routingManager.StatusText = ApplicationSelectionStatusText;
         await SaveSelectionAsync();
         ApplyFilter();
     }
@@ -730,7 +729,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         IsApplicationScanning = true;
         ApplicationSelectionStatusText = $"正在扫描 {app.Name}…";
-        _liteModeManager.StatusText = ApplicationSelectionStatusText;
+        _routingManager.StatusText = ApplicationSelectionStatusText;
 
         try
         {
@@ -771,7 +770,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _explicitlyRemovedSourceKeys.Remove(sourceKey);
             OnPropertyChanged(nameof(SelectedAppsTitle));
             ApplicationSelectionStatusText = $"已添加 {app.Name} · {entries.Count} 个进程";
-            _liteModeManager.StatusText = ApplicationSelectionStatusText;
+            _routingManager.StatusText = ApplicationSelectionStatusText;
             await SaveSelectionAsync();
         }
         catch (OperationCanceledException)
@@ -821,14 +820,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(SelectedAppsTitle));
         ApplicationSelectionStatusText = status;
-        _liteModeManager.StatusText = status;
+        _routingManager.StatusText = status;
     }
 
     public void OnDirectoryProcessSelectionChanged(ProcessEntry process)
     {
         if (!CanEditConfiguration)
         {
-            _liteModeManager.StatusText = "请先停止代理，再修改进程规则";
+            _routingManager.StatusText = "请先停止代理，再修改进程规则";
             return;
         }
 
@@ -852,9 +851,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanStartStop))]
     private async Task StartStopAsync()
     {
-        if (CurrentState is State.Waiting or State.Stopped)
+        if (CurrentState is RoutingState.Stopped)
             await StartAsync();
-        else if (CurrentState == State.Started)
+        else if (CurrentState == RoutingState.Running)
             await StopAsync();
     }
 
@@ -880,12 +879,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return false;
 
         var processes = ProcessGroups.SelectMany(g => g.Processes).ToList();
-        return await _liteModeManager.StartAsync(ProxyHost, ProxyPort, processes);
+        return await _routingManager.StartAsync(ProxyHost, ProxyPort, processes);
     }
 
     private Task StopAsync()
     {
-        var operation = _liteModeManager.StopAsync();
+        var operation = _routingManager.StopAsync();
         SetActiveOperation(operation);
         return AwaitTrackedOperationAsync(operation);
     }
@@ -955,7 +954,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public async Task<bool> StartIfConfiguredAsync()
     {
         await InitializeAsync();
-        if (!_homeInitializationSucceeded || !_appContext.Settings.StartWhenOpened)
+        if (!_homeInitializationSucceeded || !_appState.Settings.Routing.AutoStart)
             return false;
 
         return await StartAsync();
@@ -1006,7 +1005,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             var scanPath = DirectoryPath;
             var recursive = ScanSubdirectories;
-            _liteModeManager.StatusText = $"正在扫描: {scanPath}";
+            _routingManager.StatusText = $"正在扫描: {scanPath}";
             var entries = await EnumerateProcessEntriesSnapshotAsync(
                 scanPath,
                 recursive,
@@ -1017,7 +1016,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             DirectoryProcesses.ReplaceAll(entries);
 
-            _liteModeManager.StatusText = DirectoryProcesses.Count == 0
+            _routingManager.StatusText = DirectoryProcesses.Count == 0
                 ? $"未找到可执行文件: {scanPath}"
                 : $"找到 {DirectoryProcesses.Count} 个可执行文件";
         }
@@ -1031,7 +1030,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             DirectoryProcesses.Clear();
             _directoryScanFailed = true;
-            _liteModeManager.StatusText = $"目录扫描失败: {e.Message}";
+            _routingManager.StatusText = $"目录扫描失败: {e.Message}";
         }
         finally
         {
@@ -1083,7 +1082,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is UnauthorizedAccessException or DirectoryNotFoundException or IOException)
         {
-            _liteModeManager.StatusText = $"无法读取目录: {e.Message}";
+            _routingManager.StatusText = $"无法读取目录: {e.Message}";
             return;
         }
 
@@ -1273,10 +1272,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task<bool> SaveSelectionAsync(bool throwOnFailure = false)
     {
-        var settings = _appContext.Settings;
-        settings.LiteProxyHost = ProxyHost;
-        settings.LiteProxyPort = ProxyPort;
-        settings.UseLocalhostOverride = UseLocalhostOverride;
+        var settings = _appState.Settings;
+        settings.Routing.ProxyHost = ProxyHost;
+        settings.Routing.ProxyPort = ProxyPort;
+        settings.Routing.UseLocalhost = UseLocalhostOverride;
 
         // Discovery can be partial when a registry hive, package directory, or
         // drive is temporarily unavailable. Only replace paths for applications
@@ -1284,14 +1283,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var discoveredPaths = _allApps
             .Select(app => app.InstallPath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        settings.SelectedAppPaths = settings.SelectedAppPaths
+        settings.Routing.ApplicationDirectories = settings.Routing.ApplicationDirectories
             .Where(path => !discoveredPaths.Contains(path))
             .Concat(_allApps.Where(app => app.IsSelected).Select(app => app.InstallPath))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var persistedGroups = new Dictionary<string, List<string>>(
-            settings.LiteProcessGroups,
+            settings.Routing.ProcessGroups,
             StringComparer.OrdinalIgnoreCase);
         foreach (var sourceKey in _explicitlyRemovedSourceKeys)
             persistedGroups.Remove(sourceKey);
@@ -1327,11 +1326,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 persistedGroups[group.SourceKey] = selectedPaths;
         }
 
-        settings.LiteProcessGroups = persistedGroups;
+        settings.Routing.ProcessGroups = persistedGroups;
 
         try
         {
-            await _configuration.SaveOrThrowAsync();
+            await _settingsStore.SaveOrThrowAsync();
             return true;
         }
         catch (Exception exception)
@@ -1339,7 +1338,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Serilog.Log.Error(exception, "Failed to save NPP proxy configuration");
             var status = $"保存设置失败：{exception.GetBaseException().Message}";
             ApplicationSelectionStatusText = status;
-            _liteModeManager.StatusText = status;
+            _routingManager.StatusText = status;
             if (throwOnFailure)
                 throw;
 

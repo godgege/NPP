@@ -1,8 +1,8 @@
 <Page
-    x:Class="Netch.App.Views.MainPage"
+    x:Class="NPP.Views.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:models="using:Netch.App.Models"
+    xmlns:models="using:NPP.Models"
     NavigationCacheMode="Required"
     IsTabStop="True">
 

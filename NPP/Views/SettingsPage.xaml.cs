@@ -1,9 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Netch.App.ViewModels;
+using NPP.ViewModels;
 
-namespace Netch.App.Views;
+namespace NPP.Views;
 
 public sealed partial class SettingsPage : Page
 {

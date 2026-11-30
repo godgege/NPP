@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <Platforms>x64</Platforms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>NPP.Nodes</AssemblyName>
+    <RootNamespace>NPP.Nodes</RootNamespace>
+    <Product>NPP</Product>
+    <Company>NPP</Company>
+    <Version>1.1.14</Version>
+    <IsPackable>false</IsPackable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);V2rayN\client\**;V2rayN\.v2rayN-*\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Serilog" Version="2.12.0" />
+    <Content Include="V2rayN\client\**\*"
+             Exclude="V2rayN\client\gui*\**\*"
+             Link="clients\v2rayN\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckBundledClient" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\V2rayN\client\package.json')"
+           Text="v2rayN resources are missing. Run .\NPP.Nodes\V2rayN\prepare.ps1 (or pass -ArchivePath with the official portable ZIP) before building NPP." />
+  </Target>
+</Project>

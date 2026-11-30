@@ -4,7 +4,7 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
-namespace Netch.App.Models;
+namespace NPP.Models;
 
 public partial class ProcessGroup : ObservableObject
 {

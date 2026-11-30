@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\NPP\Services\Socks5ConnectivityProbe.cs" Link="Socks5ConnectivityProbe.cs" />
+    <Compile Include="..\..\NPP.Routing\Connectivity\Socks5ConnectivityProbe.cs" Link="Socks5ConnectivityProbe.cs" />
   </ItemGroup>
 </Project>

@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 using Serilog;
 
-namespace Netch.App.Helpers;
+namespace NPP.Helpers;
 
 public static class StdoutRedirector
 {

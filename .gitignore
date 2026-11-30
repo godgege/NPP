@@ -1,10 +1,8 @@
 /.vs
 /.idea
-/release
-/velopack
-/packages
-/TestResults
-/Storage/v2rayN/
-/Storage/.v2rayN-*/
+/dist/
+/Tests/results/
+/NPP.Nodes/V2rayN/client/
+/NPP.Nodes/V2rayN/.v2rayN-*/
 **/bin/
 **/obj/

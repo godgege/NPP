@@ -1,32 +1,32 @@
+using NPP.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Netch.App;
-using Netch.App.Services;
-using Netch.Utils;
+using NPP;
+using NPP.Services;
+using NPP.Configuration;
 
-namespace Netch.App.ViewModels;
+namespace NPP.ViewModels;
 
 public partial class SettingsViewModel : ObservableObject
 {
-    private readonly NetchAppContext _appContext;
-    private readonly Configuration _configuration;
+    private readonly ApplicationState _appState;
+    private readonly SettingsStore _settingsStore;
     private readonly StartupRegistrationService _startupRegistration;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private bool _isLoading;
     private bool _isRollingBack;
-    private bool _lastPersistedRunAtStartup;
     private int _saveVersion;
 
     public VelopackUpdateService UpdateService { get; }
 
     public SettingsViewModel(
-        NetchAppContext appContext,
-        Configuration configuration,
+        ApplicationState appState,
+        SettingsStore settingsStore,
         StartupRegistrationService startupRegistration,
         VelopackUpdateService updateService)
     {
-        _appContext = appContext;
-        _configuration = configuration;
+        _appState = appState;
+        _settingsStore = settingsStore;
         _startupRegistration = startupRegistration;
         UpdateService = updateService;
         _isLoading = true;
@@ -39,58 +39,57 @@ public partial class SettingsViewModel : ObservableObject
             _isLoading = false;
         }
 
-        _lastPersistedRunAtStartup = _appContext.Settings.RunAtStartup;
     }
 
     // Startup behavior
     [ObservableProperty] private bool _exitWhenClosed;
-    [ObservableProperty] private bool _startWhenOpened;
+    [ObservableProperty] private bool _startRoutingOnLaunch;
     [ObservableProperty] private bool _minimizeWhenStarted;
     [ObservableProperty] private bool _runAtStartup;
-    [ObservableProperty] private bool _startEmbeddedClientWhenOpened;
+    [ObservableProperty] private bool _startNodesOnLaunch;
     [ObservableProperty] private bool _checkUpdateWhenOpened;
     [ObservableProperty] private bool _checkBetaUpdate;
 
     private void LoadSettings()
     {
-        var s = _appContext.Settings;
+        var s = _appState.Settings;
         ExitWhenClosed = s.ExitWhenClosed;
-        StartWhenOpened = s.StartWhenOpened;
+        StartRoutingOnLaunch = s.Routing.AutoStart;
         MinimizeWhenStarted = s.MinimizeWhenStarted;
         RunAtStartup = s.RunAtStartup;
-        StartEmbeddedClientWhenOpened = s.StartEmbeddedClientWhenOpened;
+        StartNodesOnLaunch = s.Nodes.AutoStart;
         CheckUpdateWhenOpened = s.CheckUpdateWhenOpened;
         CheckBetaUpdate = s.CheckBetaUpdate;
     }
 
     partial void OnExitWhenClosedChanged(bool value) => ApplySetting(() =>
-        _appContext.Settings.ExitWhenClosed = value);
+        _appState.Settings.ExitWhenClosed = value);
 
-    partial void OnStartWhenOpenedChanged(bool value) => ApplySetting(() =>
-        _appContext.Settings.StartWhenOpened = value);
+    partial void OnStartRoutingOnLaunchChanged(bool value) => ApplySetting(() =>
+        _appState.Settings.Routing.AutoStart = value);
 
     partial void OnMinimizeWhenStartedChanged(bool value) => ApplySetting(() =>
-        _appContext.Settings.MinimizeWhenStarted = value);
+        _appState.Settings.MinimizeWhenStarted = value);
 
-    partial void OnStartEmbeddedClientWhenOpenedChanged(bool value) => ApplySetting(() =>
-        _appContext.Settings.StartEmbeddedClientWhenOpened = value);
+    partial void OnStartNodesOnLaunchChanged(bool value) => ApplySetting(() =>
+        _appState.Settings.Nodes.AutoStart = value);
 
     partial void OnCheckUpdateWhenOpenedChanged(bool value) => ApplySetting(() =>
-        _appContext.Settings.CheckUpdateWhenOpened = value);
+        _appState.Settings.CheckUpdateWhenOpened = value);
 
     partial void OnCheckBetaUpdateChanged(bool value) => ApplySetting(() =>
-        _appContext.Settings.CheckBetaUpdate = value);
+        _appState.Settings.CheckBetaUpdate = value);
 
     partial void OnRunAtStartupChanged(bool value)
     {
         if (_isLoading || _isRollingBack)
             return;
 
-        var previousValue = _appContext.Settings.RunAtStartup;
+        var previousValue = _appState.Settings.RunAtStartup;
         try
         {
             _startupRegistration.Apply(value);
-            _appContext.Settings.RunAtStartup = value;
+            _appState.Settings.RunAtStartup = value;
             QueuePersist();
         }
         catch (Exception e)
@@ -167,8 +166,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             if (version == Volatile.Read(ref _saveVersion))
             {
-                await _configuration.SaveOrThrowAsync();
-                _lastPersistedRunAtStartup = _appContext.Settings.RunAtStartup;
+                await _settingsStore.SaveOrThrowAsync();
             }
         }
         catch (Exception e)
@@ -176,7 +174,7 @@ public partial class SettingsViewModel : ObservableObject
             Serilog.Log.Error(e, "Failed to automatically save settings");
             if (version == Volatile.Read(ref _saveVersion))
             {
-                var persistedValue = _lastPersistedRunAtStartup;
+                var persistedValue = _settingsStore.PersistedRunAtStartup;
                 try
                 {
                     _startupRegistration.Apply(persistedValue);
@@ -188,7 +186,7 @@ public partial class SettingsViewModel : ObservableObject
 
                 _isRollingBack = true;
                 RunAtStartup = persistedValue;
-                _appContext.Settings.RunAtStartup = persistedValue;
+                _appState.Settings.RunAtStartup = persistedValue;
                 _isRollingBack = false;
                 App.MainWindow.ShowNotification($"设置自动保存失败：{e.Message}", isInfo: false);
             }

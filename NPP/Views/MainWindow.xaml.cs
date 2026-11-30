@@ -8,17 +8,18 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
-using Netch;
-using Netch.App.Helpers;
-using Netch.App.Services;
-using Netch.App.ViewModels;
-using Netch.Enums;
+using NPP.Models;
+using NPP.Helpers;
+using NPP.Services;
+using NPP.ViewModels;
+using NPP.Routing;
+using NPP.Nodes.V2rayN;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Windows.Graphics;
 using WinRT.Interop;
 
-namespace Netch.App.Views;
+namespace NPP.Views;
 
 public sealed partial class MainWindow : Window
 {
@@ -34,7 +35,7 @@ public sealed partial class MainWindow : Window
     private System.Drawing.Icon? _trayRunningIconTemplate;
     private System.Drawing.Icon? _trayStoppedIconTemplate;
     private bool? _trayShowsRunning;
-    private readonly LiteModeManager _liteModeManager;
+    private readonly RoutingManager _routingManager;
     private readonly MainViewModel _mainViewModel;
     private readonly VelopackUpdateService _updateService;
     private readonly EmbeddedV2rayNService _embeddedClient;
@@ -51,7 +52,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         ApplyApplicationIcon();
-        _liteModeManager = App.Services.GetRequiredService<LiteModeManager>();
+        _routingManager = App.Services.GetRequiredService<RoutingManager>();
         _mainViewModel = App.Services.GetRequiredService<MainViewModel>();
         _updateService = App.Services.GetRequiredService<VelopackUpdateService>();
         _embeddedClient = App.Services.GetRequiredService<EmbeddedV2rayNService>();
@@ -230,7 +231,7 @@ public sealed partial class MainWindow : Window
             return;
 
         var state = _mainViewModel.CurrentState;
-        var isRunning = state == State.Started;
+        var isRunning = state == RoutingState.Running;
         if (_trayShowsRunning != isRunning)
         {
             // H.NotifyIcon owns the assigned icon and disposes it on replacement.
@@ -241,9 +242,9 @@ public sealed partial class MainWindow : Window
 
         _trayIcon.ToolTipText = $"{AppDisplayName} · {state switch
         {
-            State.Started => "代理已开启",
-            State.Starting => "代理启动中",
-            State.Stopping => "代理停止中",
+            RoutingState.Running => "代理已开启",
+            RoutingState.Starting => "代理启动中",
+            RoutingState.Stopping => "代理停止中",
             _ => "代理未开启"
         }}";
     }
@@ -285,7 +286,7 @@ public sealed partial class MainWindow : Window
 
     public async Task RunStartupActionsAsync()
     {
-        var settings = NetchAppContext.Current?.Settings;
+        var settings = App.State?.Settings;
         if (settings == null)
             return;
 
@@ -294,14 +295,14 @@ public sealed partial class MainWindow : Window
 
         _ = _connectivity.CheckHomeAsync(_mainViewModel.ProxyHost, _mainViewModel.ProxyPort, startup: true);
         // 内置节点和应用分流独立启动。分流规则可以在节点的 SOCKS5 端口就绪之前安装。
-        var nodeStartup = settings.StartEmbeddedClientWhenOpened
+        var nodeStartup = settings.Nodes.AutoStart
             ? StartEmbeddedClientAsync()
             : Task.CompletedTask;
         await _homeInitializationTask;
-        var shouldAutoStartProxy = settings.StartWhenOpened;
+        var shouldAutoStartProxy = settings.Routing.AutoStart;
         var started = await _mainViewModel.StartIfConfiguredAsync();
         if (shouldAutoStartProxy && !started && (Program.IsStartupLaunch || settings.MinimizeWhenStarted))
-            ShowNotification(_liteModeManager.StatusText, isInfo: false);
+            ShowNotification(_routingManager.StatusText, isInfo: false);
 
         await nodeStartup;
     }
@@ -336,7 +337,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var settings = NetchAppContext.Current?.Settings;
+        var settings = App.State?.Settings;
         if (settings != null && !settings.ExitWhenClosed)
         {
             args.Cancel = true;
@@ -360,8 +361,8 @@ public sealed partial class MainWindow : Window
         {
             await _mainViewModel.WaitForActiveOperationAsync();
 
-            if (_liteModeManager.CurrentState is State.Started or State.Starting or State.Stopping)
-                await _liteModeManager.StopAsync();
+            if (_routingManager.CurrentState is RoutingState.Running or RoutingState.Starting or RoutingState.Stopping)
+                await _routingManager.StopAsync();
 
             await _mainViewModel.SaveSettingsAsync();
 
@@ -405,8 +406,8 @@ public sealed partial class MainWindow : Window
             await _mainViewModel.WaitForActiveOperationAsync();
 
             // Release redirector resources before applying the update.
-            if (_liteModeManager.CurrentState is State.Started or State.Starting or State.Stopping)
-                await _liteModeManager.StopForUpdateAsync();
+            if (_routingManager.CurrentState is RoutingState.Running or RoutingState.Starting or RoutingState.Stopping)
+                await _routingManager.StopForUpdateAsync();
 
             await _mainViewModel.SaveSettingsAsync();
             restartEmbeddedClient = _embeddedClient.IsReady || _embeddedClient.IsStarting;
