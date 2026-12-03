@@ -156,15 +156,14 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border x:Name="StartupCard"
+                <StackPanel
                         Grid.Row="0"
                         Grid.Column="0"
                         VerticalAlignment="Top"
-                        Style="{StaticResource SettingsCardStyle}">
+                        Spacing="12">
+                <Border x:Name="StartupCard" Style="{StaticResource SettingsCardStyle}">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -183,7 +182,7 @@
                                               FontSize="14"
                                               Foreground="{ThemeResource SettingsAccentBrush}" />
                                 </Border>
-                                <TextBlock Text="启动与退出"
+                                <TextBlock Text="通用"
                                            Style="{StaticResource SettingsCardTitleStyle}" />
                             </StackPanel>
                         </Border>
@@ -203,14 +202,17 @@
                             </Grid>
                         </Border>
 
-                        <Border Grid.Row="2" Style="{StaticResource SettingsOptionRowStyle}">
+                        <Border Grid.Row="2" Style="{StaticResource SettingsOptionRowStyle}" Padding="14,10">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="关闭窗口时退出"
-                                           Style="{StaticResource SettingsOptionLabelStyle}" />
+                                <StackPanel VerticalAlignment="Center" Spacing="3">
+                                    <TextBlock Text="关闭窗口时退出" Style="{StaticResource SettingsOptionLabelStyle}" />
+                                    <TextBlock Text="已启动应用分流时，最小化到托盘"
+                                               TextWrapping="Wrap" Style="{StaticResource SettingsCaptionStyle}" />
+                                </StackPanel>
                                 <ToggleSwitch Grid.Column="1"
                                               AutomationProperties.Name="关闭窗口时退出"
                                               Style="{StaticResource SettingsToggleStyle}"
@@ -218,55 +220,24 @@
                             </Grid>
                         </Border>
 
-                        <Border Grid.Row="3" Style="{StaticResource SettingsOptionRowStyle}">
+                        <Border Grid.Row="3" Style="{StaticResource SettingsOptionRowStyle}" BorderThickness="0">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="开机自动启动"
+                                <TextBlock Text="登录 Windows 后启动 NPP"
                                            Style="{StaticResource SettingsOptionLabelStyle}" />
                                 <ToggleSwitch Grid.Column="1"
-                                              AutomationProperties.Name="开机自动启动"
+                                              AutomationProperties.Name="登录 Windows 后启动 NPP"
                                               Style="{StaticResource SettingsToggleStyle}"
                                               IsOn="{x:Bind ViewModel.RunAtStartup, Mode=TwoWay}" />
                             </Grid>
                         </Border>
 
-                        <Border Grid.Row="4" Style="{StaticResource SettingsOptionRowStyle}">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="启动时开启分流"
-                                           Style="{StaticResource SettingsOptionLabelStyle}" />
-                                <ToggleSwitch Grid.Column="1"
-                                              AutomationProperties.Name="启动时开启分流"
-                                              Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.StartRoutingOnLaunch, Mode=TwoWay}" />
-                            </Grid>
-                        </Border>
-
-                        <Border Grid.Row="5"
-                                Style="{StaticResource SettingsOptionRowStyle}"
-                                BorderThickness="0">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="启动时连接节点"
-                                           Style="{StaticResource SettingsOptionLabelStyle}" />
-                                <ToggleSwitch Grid.Column="1"
-                                              AutomationProperties.Name="启动时连接节点"
-                                              ToolTipService.ToolTip="下次启动 NPP 时自动启动内置 v2rayN"
-                                              Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.StartNodesOnLaunch, Mode=TwoWay}" />
-                            </Grid>
-                        </Border>
                     </Grid>
                 </Border>
+                </StackPanel>
 
                 <StackPanel x:Name="SecondaryColumn"
                             Grid.Row="0"

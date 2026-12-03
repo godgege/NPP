@@ -4,18 +4,14 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using Serilog;
 
 namespace NPP.Nodes.V2rayN;
 
 public sealed class V2rayNUpdateService
 {
-    private const string Releases = "https://github.com/2dust/v2rayN/releases";
-    private const string ArchiveName = "v2rayN-windows-64-desktop-aot.zip";
     private const string PackageMarker = ".npp-package.json";
     private static readonly HttpClient SharedHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
-    private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
     private static readonly JsonSerializerOptions PackageJson = new(JsonSerializerDefaults.Web);
     private static readonly EnumerationOptions PackageFiles = new()
     {
@@ -40,8 +36,66 @@ public sealed class V2rayNUpdateService
         _http = http;
     }
 
-    public Version? InstalledVersion => ReadVersion(Path.Combine(_runtimeDirectory, "v2rayN.exe"))
-        ?? ReadVersion(Path.Combine(_bundledDirectory, "v2rayN.exe"));
+    public Version? InstalledVersion
+    {
+        get
+        {
+            lock (_fileGate)
+            {
+                var version = ReadVersion(Path.Combine(_runtimeDirectory, "v2rayN.exe"));
+                if (version is null) return null;
+                try
+                {
+                    return HasRequiredFiles(_runtimeDirectory, ReadPackage(Path.Combine(_bundledDirectory, "package.json")).RequiredFiles)
+                        ? version : null;
+                }
+                catch (Exception exception) when (exception is JsonException or IOException or InvalidDataException)
+                {
+                    Log.Warning(exception, "Unable to validate the installed v2rayN runtime");
+                    return null;
+                }
+            }
+        }
+    }
+
+    public async Task EnsureAvailableAsync(CancellationToken cancellationToken, IProgress<V2rayNDownloadProgress>? progress = null)
+    {
+        await _downloadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(RollBackIncompleteUpdate, cancellationToken).ConfigureAwait(false);
+            var package = ReadPackage(Path.Combine(_bundledDirectory, "package.json"));
+            if (!Version.TryParse(package.Version, out var version))
+                throw new InvalidDataException("v2rayN 客户端版本信息不完整。");
+            if (!RequiresDownload(version))
+                return;
+            if (!Uri.TryCreate(package.Url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+                package.Sha256 is null || !Regex.IsMatch(package.Sha256, "^[a-fA-F0-9]{64}$"))
+                throw new InvalidDataException("v2rayN 下载信息不完整，请更新 NPP 后重试。");
+
+            await DownloadCoreAsync(new V2rayNRelease(version, uri, package.Sha256), cancellationToken, progress)
+                .ConfigureAwait(false);
+        }
+        finally { _downloadGate.Release(); }
+    }
+
+    public bool IsDownloadRequired
+    {
+        get
+        {
+            var package = ReadPackage(Path.Combine(_bundledDirectory, "package.json"));
+            if (!Version.TryParse(package.Version, out var version))
+                throw new InvalidDataException("v2rayN 客户端版本信息不完整。");
+            return RequiresDownload(version);
+        }
+    }
+
+    private bool RequiresDownload(Version requiredVersion)
+    {
+        if (InstalledVersion is { } installed && installed >= requiredVersion)
+            return false;
+        return PendingVersion is not { } pending || pending < requiredVersion;
+    }
 
     public Version? PendingVersion
     {
@@ -68,39 +122,16 @@ public sealed class V2rayNUpdateService
         }
     }
 
-    public async Task<V2rayNRelease?> CheckAsync(CancellationToken cancellationToken)
-    {
-        var current = InstalledVersion ?? throw new InvalidOperationException("无法读取当前 v2rayN 版本。");
-        var bundled = ReadVersion(Path.Combine(_bundledDirectory, "v2rayN.exe"));
-        if (bundled is not null && bundled > current)
-            current = bundled;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        var feed = await _http.GetStringAsync(Releases + ".atom", timeout.Token).ConfigureAwait(false);
-
-        // The Atom feed includes the upstream AOT previews. GitHub's /latest
-        // endpoint tracks the stable branch, which can be older than our AOT client.
-        foreach (var (version, tag) in ReadTags(feed).Where(item => item.Version > current)
-                     .OrderByDescending(item => item.Version))
-        {
-            var assets = await _http.GetStringAsync($"{Releases}/expanded_assets/{tag}", timeout.Token)
-                .ConfigureAwait(false);
-            var release = ReadAsset(assets, version, tag);
-            if (release is not null)
-                return release;
-        }
-
-        return null;
-    }
-
-    public async Task DownloadAsync(V2rayNRelease release, CancellationToken cancellationToken)
+    internal async Task DownloadAsync(V2rayNRelease release, CancellationToken cancellationToken,
+        IProgress<V2rayNDownloadProgress>? progress = null)
     {
         await _downloadGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await DownloadCoreAsync(release, cancellationToken).ConfigureAwait(false); }
+        try { await DownloadCoreAsync(release, cancellationToken, progress).ConfigureAwait(false); }
         finally { _downloadGate.Release(); }
     }
 
-    private async Task DownloadCoreAsync(V2rayNRelease release, CancellationToken cancellationToken)
+    private async Task DownloadCoreAsync(V2rayNRelease release, CancellationToken cancellationToken,
+        IProgress<V2rayNDownloadProgress>? progress)
     {
         if (PendingVersion is { } pending && pending >= release.Version)
             return;
@@ -117,13 +148,31 @@ public sealed class V2rayNUpdateService
             {
                 response.EnsureSuccessStatusCode();
                 await using var archive = File.Create(zip);
-                await response.Content.CopyToAsync(archive, timeout.Token).ConfigureAwait(false);
+                await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                var total = response.Content.Headers.ContentLength;
+                var buffer = new byte[81920];
+                long received = 0;
+                var clock = Stopwatch.StartNew();
+                progress?.Report(new(0, total, "正在下载 v2rayN…"));
+                int count;
+                while ((count = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
+                {
+                    await archive.WriteAsync(buffer.AsMemory(0, count), timeout.Token).ConfigureAwait(false);
+                    received += count;
+                    if (clock.ElapsedMilliseconds >= 150)
+                    {
+                        progress?.Report(new(received, total, "正在下载 v2rayN…"));
+                        clock.Restart();
+                    }
+                }
+                progress?.Report(new(received, total, "正在校验下载包…"));
                 archive.Position = 0;
                 var digest = await SHA256.HashDataAsync(archive, timeout.Token).ConfigureAwait(false);
                 if (!Convert.ToHexString(digest).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("v2rayN 下载包的 SHA-256 校验失败。");
             }
 
+            progress?.Report(new(0, null, "正在解压并安装 v2rayN…"));
             await Task.Run(() => StagePackage(zip, release.Version, timeout.Token), timeout.Token)
                 .ConfigureAwait(false);
         }
@@ -145,7 +194,7 @@ public sealed class V2rayNUpdateService
 
         var baseline = ReadPackage(Path.Combine(_bundledDirectory, "package.json"));
         if (!HasRequiredFiles(root, baseline.RequiredFiles))
-            throw new InvalidDataException("下载包缺少内置桌面版所需的组件。");
+            throw new InvalidDataException("下载包缺少 v2rayN 桌面版所需的组件。");
 
         // Client-owned gui directories come from the existing runtime, never the archive.
         foreach (var directory in Directory.EnumerateDirectories(root).Where(IsClientDataDirectory))
@@ -167,26 +216,6 @@ public sealed class V2rayNUpdateService
                 throw;
             }
             if (hadPrevious) TryRemove(replaced);
-        }
-    }
-
-    internal bool HasNewerRuntime(string bundledVersion)
-    {
-        var marker = Path.Combine(_runtimeDirectory, PackageMarker);
-        if (!File.Exists(marker) || !Version.TryParse(bundledVersion, out var bundled))
-            return false;
-
-        try
-        {
-            var current = ReadPackage(marker);
-            return Version.TryParse(current.Version, out var installed) && installed > bundled &&
-                   ReadVersion(Path.Combine(_runtimeDirectory, "v2rayN.exe")) == installed &&
-                   HasRequiredFiles(_runtimeDirectory, current.RequiredFiles);
-        }
-        catch (Exception exception) when (exception is JsonException or IOException or InvalidDataException)
-        {
-            Log.Warning(exception, "Invalid v2rayN runtime package marker {Path}", marker);
-            return false;
         }
     }
 
@@ -222,10 +251,19 @@ public sealed class V2rayNUpdateService
             return false;
         }
 
-        var previous = ReadPackage(Path.Combine(_runtimeDirectory, PackageMarker));
-        var previousFiles = new HashSet<string>(previous.Files ?? ListFiles(_bundledDirectory).ToArray(),
+        var previousMarker = Path.Combine(_runtimeDirectory, PackageMarker);
+        var previous = ReadPackage(Path.Combine(_bundledDirectory, "package.json"));
+        if (File.Exists(previousMarker))
+        {
+            try { previous = ReadPackage(previousMarker); }
+            catch (Exception exception) when (exception is JsonException or IOException or InvalidDataException)
+            {
+                Log.Warning(exception, "Repairing v2rayN with an unreadable runtime package marker");
+            }
+        }
+        var previousFiles = new HashSet<string>(previous.Files ?? previous.RequiredFiles,
             StringComparer.OrdinalIgnoreCase);
-        foreach (var relative in ListFiles(_runtimeDirectory))
+        foreach (var relative in Directory.Exists(_runtimeDirectory) ? ListFiles(_runtimeDirectory) : [])
         {
             cancellationToken.ThrowIfCancellationRequested();
             var clientData = IsClientDataDirectory(relative.Split(Path.DirectorySeparatorChar)[0]);
@@ -239,7 +277,8 @@ public sealed class V2rayNUpdateService
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        MoveDirectory(_runtimeDirectory, RollbackDirectory);
+        var hadRuntime = Directory.Exists(_runtimeDirectory);
+        if (hadRuntime) MoveDirectory(_runtimeDirectory, RollbackDirectory);
         try
         {
             MoveDirectory(PendingDirectory, _runtimeDirectory);
@@ -247,7 +286,7 @@ public sealed class V2rayNUpdateService
         }
         catch
         {
-            MoveDirectory(RollbackDirectory, _runtimeDirectory);
+            if (hadRuntime) MoveDirectory(RollbackDirectory, _runtimeDirectory);
             throw;
         }
     }
@@ -275,42 +314,11 @@ public sealed class V2rayNUpdateService
 
     private void CompleteUpdateCore()
     {
+        if (!Directory.Exists(RollbackDirectory))
+            return;
         var oldRuntime = _runtimeDirectory + ".old-" + Guid.NewGuid().ToString("N");
         MoveDirectory(RollbackDirectory, oldRuntime);
         TryRemove(oldRuntime);
-    }
-
-    internal static IEnumerable<(Version Version, string Tag)> ReadTags(string feed)
-    {
-        const string prefix = Releases + "/tag/";
-        var root = XDocument.Parse(feed).Root;
-        if (root?.Name != Atom + "feed")
-            throw new InvalidDataException("无法读取 v2rayN 发布列表。");
-        foreach (var entry in root.Elements(Atom + "entry"))
-        {
-            var link = (string?)entry.Element(Atom + "link")?.Attribute("href");
-            if (link is null || !link.StartsWith(prefix, StringComparison.Ordinal))
-                continue;
-            var tag = link[prefix.Length..];
-            if (Regex.IsMatch(tag, @"^v?[0-9]+\.[0-9]+\.[0-9]+$", RegexOptions.CultureInvariant) &&
-                Version.TryParse(tag.TrimStart('v'), out var version))
-                yield return (version, tag);
-        }
-    }
-
-    internal static V2rayNRelease? ReadAsset(string assets, Version version, string tag)
-    {
-        var path = $"/2dust/v2rayN/releases/download/{tag}/{ArchiveName}";
-        if (!assets.Contains($"href=\"{path}\"", StringComparison.Ordinal))
-            return null;
-
-        // Read the digest bound to this exact asset on GitHub's public asset list.
-        var digest = Regex.Match(assets,
-            $"<clipboard-copy\\b(?=[^>]*aria-label=\"Copy to clipboard digest for {Regex.Escape(ArchiveName)}\")[^>]*\\bvalue=\"sha256:([a-fA-F0-9]{{64}})\"",
-            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        if (!digest.Success)
-            throw new InvalidDataException("发布页未提供此 v2rayN 下载包的 SHA-256 校验值。");
-        return new V2rayNRelease(version, new Uri("https://github.com" + path), digest.Groups[1].Value);
     }
 
     private static Version? ReadVersion(string executable)
@@ -371,7 +379,12 @@ public sealed class V2rayNUpdateService
         catch (Exception exception) { Log.Warning(exception, "Could not clean up v2rayN staging directory {Path}", directory); }
     }
 
-    private sealed record Package(string Version, string[] RequiredFiles, string[]? Files);
+    private sealed record Package(string Version, string[] RequiredFiles, string[]? Files, string? Url = null, string? Sha256 = null);
 }
 
-public sealed record V2rayNRelease(Version Version, Uri DownloadUri, string Sha256);
+internal sealed record V2rayNRelease(Version Version, Uri DownloadUri, string Sha256);
+
+public sealed record V2rayNDownloadProgress(long BytesReceived, long? TotalBytes, string Message)
+{
+    public double? Percentage => TotalBytes is > 0 ? Math.Clamp(BytesReceived * 100d / TotalBytes.Value, 0, 100) : null;
+}

@@ -1,0 +1,149 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="HomePageBackgroundBrush" Color="#F6F8FB" />
+                    <SolidColorBrush x:Key="HomeSurfaceBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="HomeSoftBrush" Color="#EDF2F8" />
+                    <SolidColorBrush x:Key="HomeTextBrush" Color="#172033" />
+                    <SolidColorBrush x:Key="HomeMutedBrush" Color="#5F6D80" />
+                    <SolidColorBrush x:Key="HomeLineBrush" Color="#DFE6EF" />
+                    <SolidColorBrush x:Key="HomeAccentBrush" Color="#6556D9" />
+                    <SolidColorBrush x:Key="HomeAccentStrongBrush" Color="#5546CC" />
+                    <SolidColorBrush x:Key="HomeAccentSoftBrush" Color="#F0EEFC" />
+
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#6556D9" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#5546CC" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#4B3DB9" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#6556D9" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#5546CC" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#4B3DB9" />
+
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#5546CC" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#6556D9" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#4B3DB9" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="HomePageBackgroundBrush" Color="#11151C" />
+                    <SolidColorBrush x:Key="HomeSurfaceBrush" Color="#191F28" />
+                    <SolidColorBrush x:Key="HomeSoftBrush" Color="#212A36" />
+                    <SolidColorBrush x:Key="HomeTextBrush" Color="#EDF3FB" />
+                    <SolidColorBrush x:Key="HomeMutedBrush" Color="#A6B1C1" />
+                    <SolidColorBrush x:Key="HomeLineBrush" Color="#2B3542" />
+                    <SolidColorBrush x:Key="HomeAccentBrush" Color="#9A8FFF" />
+                    <SolidColorBrush x:Key="HomeAccentStrongBrush" Color="#7264E7" />
+                    <SolidColorBrush x:Key="HomeAccentSoftBrush" Color="#302D4A" />
+
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#7264E7" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#8377EF" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#6556D9" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#7264E7" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#8377EF" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#6556D9" />
+
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#7264E7" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#8377EF" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#6556D9" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="HomeActionButtonStyle" TargetType="Button">
+                <Setter Property="Height" Value="38" />
+                <Setter Property="MinHeight" Value="38" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="ActionRoot">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="ActionOverlay"
+                                                                 Storyboard.TargetProperty="Opacity"
+                                                                 To="0.65"
+                                                                 Duration="0" />
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="ActionOverlay"
+                                                                 Storyboard.TargetProperty="Opacity"
+                                                                 To="1"
+                                                                 Duration="0" />
+                                            </Storyboard>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <Storyboard>
+                                                <DoubleAnimation Storyboard.TargetName="ActionRoot"
+                                                                 Storyboard.TargetProperty="Opacity"
+                                                                 To="0.45"
+                                                                 Duration="0" />
+                                            </Storyboard>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="{TemplateBinding CornerRadius}" />
+                                <Border x:Name="ActionOverlay"
+                                        Margin="1"
+                                        Background="{ThemeResource HomeAccentSoftBrush}"
+                                        CornerRadius="7"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <ContentPresenter Content="{TemplateBinding Content}"
+                                                  Padding="{TemplateBinding Padding}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  FontSize="{TemplateBinding FontSize}"
+                                                  FontWeight="{TemplateBinding FontWeight}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="HomeSecondaryActionButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource HomeActionButtonStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource HomeTextBrush}" />
+                <Setter Property="Background" Value="{ThemeResource HomePageBackgroundBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource HomeLineBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+
+            <Style x:Key="HomePrimaryActionButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="Height" Value="38" />
+                <Setter Property="MinHeight" Value="38" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Foreground" Value="White" />
+                <Setter Property="Background" Value="{ThemeResource HomeAccentStrongBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource HomeAccentStrongBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
+
+</ResourceDictionary>

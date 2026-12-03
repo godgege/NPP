@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using NPP.Nodes.V2rayN;
-using Serilog;
+using NPP.Configuration;
 using WinRT.Interop;
 
 namespace NPP.Views;
@@ -12,9 +12,9 @@ public sealed partial class V2rayNPage : Page
     private readonly EmbeddedV2rayNService _client;
     private readonly V2rayNUpdateService _updates;
     private bool _active;
-    private bool _updateChecked;
-    private Version? _waitingForVersion;
-    private V2rayNRelease? _availableUpdate;
+    private bool _settingsOpen;
+    private bool _startAttempted;
+    private Task? _startupTask;
 
     public V2rayNPage()
     {
@@ -26,12 +26,9 @@ public sealed partial class V2rayNPage : Page
     private void Page_Loaded(object sender, RoutedEventArgs args)
     {
         _active = true;
+        ClientTabs.SelectedItem = V2rayNTab;
         _client.StateChanged += Client_StateChanged;
         UpdateState();
-        if (App.State?.Settings.Nodes.AutoStart == true)
-            _ = StartClientAsync();
-        if (!_updateChecked)
-            _ = CheckForUpdateAsync();
     }
 
     private void Page_Unloaded(object sender, RoutedEventArgs args)
@@ -41,9 +38,18 @@ public sealed partial class V2rayNPage : Page
         _client.SetVisible(false);
     }
 
-    private async Task StartClientAsync()
+    private Task StartClientAsync() => _startupTask is { IsCompleted: false }
+        ? _startupTask : _startupTask = StartClientCoreAsync();
+
+    private async Task StartClientCoreAsync()
     {
-        try { await _client.EnsureStartedAsync(WindowNative.GetWindowHandle(App.MainWindow)); }
+        _startAttempted = true;
+        try
+        {
+            await _client.EnsureStartedAsync(WindowNative.GetWindowHandle(App.MainWindow));
+            if (_client.IsReady)
+                _startAttempted = false;
+        }
         catch { /* The service exposes a logged, actionable error in this page. */ }
         if (_active)
             UpdateState();
@@ -53,100 +59,83 @@ public sealed partial class V2rayNPage : Page
 
     private void UpdateState()
     {
-        ClientStatus.Text = _client.StatusText;
-        StartupProgress.IsActive = _client.IsStarting;
-        StartupProgress.Visibility = _client.IsStarting ? Visibility.Visible : Visibility.Collapsed;
-        StartClientButton.Visibility = !_client.IsReady && !_client.IsStarting ? Visibility.Visible : Visibility.Collapsed;
-        StatusPanel.Visibility = _client.IsReady ? Visibility.Collapsed : Visibility.Visible;
-        UpdateBounds();
-        _client.SetVisible(_active && _client.IsReady);
-        if (_client.IsReady && _waitingForVersion is { } pending && _updates.PendingVersion is null)
-        {
-            _waitingForVersion = null;
-            var installed = _updates.InstalledVersion;
-            SetUpdateBanner($"v2rayN {installed}", installed == pending ? "升级已完成" : "已启动原有版本",
-                InfoBarSeverity.Informational, "检查更新");
-        }
-    }
-
-    private async Task CheckForUpdateAsync()
-    {
-        _updateChecked = true;
-        _availableUpdate = null;
         var installed = _updates.InstalledVersion;
-        if (_updates.PendingVersion is { } pending && pending > installed)
-        {
-            ShowDownloaded(pending);
-            return;
-        }
-
-        var token = _client.ShutdownToken;
-        var title = installed is null ? "v2rayN" : $"v2rayN {installed}";
-        SetUpdateBanner(title, "正在检查更新…", InfoBarSeverity.Informational, "检查中…", enabled: false);
-        try
-        {
-            _availableUpdate = await _updates.CheckAsync(token);
-            if (_availableUpdate is { } update)
-            {
-                SetUpdateBanner($"发现 v2rayN {update.Version}", $"当前 {installed} · 下次启动代理节点时应用升级",
-                    InfoBarSeverity.Informational, "升级");
-            }
-            else
-            {
-                SetUpdateBanner(title, "未发现可用的桌面 AOT 更新", InfoBarSeverity.Informational, "检查更新");
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception exception)
-        {
-            Log.Warning(exception, "Could not check for a compatible v2rayN release");
-            SetUpdateBanner(title, "检查更新失败，请稍后重试", InfoBarSeverity.Warning, "重试");
-        }
-    }
-
-    private async void UpdateActionButton_Click(object sender, RoutedEventArgs args)
-    {
-        if (_availableUpdate is not { } update)
-        {
-            await CheckForUpdateAsync();
-            return;
-        }
-
-        var token = _client.ShutdownToken;
-        var title = $"v2rayN {update.Version}";
-        SetUpdateBanner(title, "正在下载并校验更新…", InfoBarSeverity.Informational, "下载中…", enabled: false);
-        try
-        {
-            await _updates.DownloadAsync(update, token);
-            _availableUpdate = null;
-            ShowDownloaded(update.Version);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception exception)
-        {
-            Log.Warning(exception, "Could not stage the v2rayN update to {Version}", update.Version);
-            SetUpdateBanner(title, "下载或校验失败，请重试", InfoBarSeverity.Warning, "重新下载");
-        }
-    }
-
-    private void ShowDownloaded(Version version)
-    {
-        _waitingForVersion = version;
-        SetUpdateBanner($"v2rayN {version} 已下载", "下次启动代理节点时生效", InfoBarSeverity.Success, null);
-    }
-
-    private void SetUpdateBanner(string title, string message, InfoBarSeverity severity, string? action, bool enabled = true)
-    {
-        VersionBanner.Title = title;
-        VersionBanner.Message = message;
-        VersionBanner.Severity = severity;
-        UpdateActionButton.Visibility = action is null ? Visibility.Collapsed : Visibility.Visible;
-        UpdateActionButton.Content = action;
-        UpdateActionButton.IsEnabled = enabled;
+        var busy = _client.IsStarting || _client.IsStopping;
+        ClientStatus.Text = _client.StatusText;
+        ClientDescription.Text = _client.IsStopping ? "正在停止客户端及其代理核心，请稍候。"
+            : _client.IsDownloading ? "下载完成后将自动启动客户端，可以取消后稍后重试。"
+            : _client.IsStarting ? "正在启动独立客户端，请稍候。"
+            : installed is null ? "首次启动会下载客户端，完成后在此管理节点和订阅。"
+            : "客户端已下载。点击启动后，在此管理节点和订阅。";
+        ClientPlaceholderIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        StartupProgress.IsActive = busy && !_client.IsDownloading;
+        StartupProgress.Visibility = StartupProgress.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        DownloadProgress.Visibility = _client.IsDownloading ? Visibility.Visible : Visibility.Collapsed;
+        DownloadProgress.IsIndeterminate = _client.DownloadPercentage is null;
+        DownloadProgress.Value = _client.DownloadPercentage ?? 0;
+        CancelDownloadButton.Visibility = _client.IsStarting ? Visibility.Visible : Visibility.Collapsed;
+        CancelDownloadButton.Content = _client.IsDownloading ? "取消下载" : "取消启动";
+        StartClientButton.Content = _startAttempted ? "重试启动" : "启动 v2rayN";
+        StartClientButton.Visibility = !_client.IsReady && !busy ? Visibility.Visible : Visibility.Collapsed;
+        StartClientButton.IsEnabled = !_client.ShutdownToken.IsCancellationRequested;
+        StatusPanel.Visibility = _client.IsReady ? Visibility.Collapsed : Visibility.Visible;
+        UpdateClientVisibility();
     }
 
     private void StartClientButton_Click(object sender, RoutedEventArgs args) => _ = StartClientAsync();
-    private void ClientSlot_LayoutUpdated(object? sender, object args) => UpdateBounds();
+
+    private async void CancelDownloadButton_Click(object sender, RoutedEventArgs args) => await _client.CancelStartupAsync();
+
+    public void UpdateClientVisibility()
+    {
+        UpdateBounds();
+        _client.SetVisible(_active && !_settingsOpen && _client.IsReady &&
+            ClientTabs.SelectedItem == V2rayNTab && ClientSlot.XamlRoot is not null &&
+            ClientSlot.ActualWidth > 0 && ClientSlot.ActualHeight > 0);
+    }
+
+    private async void NodeSettings_Click(object sender, RoutedEventArgs args)
+    {
+        if (_settingsOpen)
+            return;
+
+        NodeAutoStartToggle.IsOn = App.State.Settings.Nodes.AutoStart;
+        NodeSettingsErrorBar.IsOpen = false;
+        NodeSettingsDialog.XamlRoot = XamlRoot;
+        _settingsOpen = true;
+        UpdateClientVisibility();
+        try { await NodeSettingsDialog.ShowAsync(); }
+        catch (Exception exception)
+        {
+            App.MainWindow.ShowNotification($"节点设置无法打开：{exception.GetBaseException().Message}", isInfo: false);
+        }
+        finally
+        {
+            _settingsOpen = false;
+            UpdateClientVisibility();
+        }
+    }
+
+    private async void NodeSettingsDialog_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        var previous = App.State.Settings.Nodes.AutoStart;
+        try
+        {
+            App.State.Settings.Nodes.AutoStart = NodeAutoStartToggle.IsOn;
+            await App.Services.GetRequiredService<SettingsStore>().SaveOrThrowAsync();
+        }
+        catch (Exception exception)
+        {
+            App.State.Settings.Nodes.AutoStart = previous;
+            args.Cancel = true;
+            NodeSettingsErrorBar.Message = exception.GetBaseException().Message;
+            NodeSettingsErrorBar.IsOpen = true;
+        }
+        finally { deferral.Complete(); }
+    }
+
+    private void ClientSlot_LayoutUpdated(object? sender, object args) => UpdateClientVisibility();
 
     private void UpdateBounds()
     {

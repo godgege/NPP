@@ -3,10 +3,11 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>NPP</AssemblyName>
+    <Version>1.2.0+35</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyTitle>NPP</AssemblyTitle>
     <Product>NPP</Product>
     <Company>NPP</Company>
-    <Version>1.1.14</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\NPP.ico</ApplicationIcon>
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
@@ -23,6 +24,22 @@
     <DefineConstants>DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(NppVersionOverride)' != ''">
+    <Version>$(NppVersionOverride)</Version>
+  </PropertyGroup>
+
+  <!-- Windows file versions store the build number in the fourth numeric field. -->
+  <PropertyGroup Condition="'$(FileVersion)' == ''">
+    <_NppBuildVersionPattern>^([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?\+(?:(?:[0-9A-Za-z.-]+\.)?build\.)?([1-9][0-9]*)(?:\.[1-9][0-9]*)?$</_NppBuildVersionPattern>
+    <_NppBuildNumber Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '$(_NppBuildVersionPattern)'))">$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '$(_NppBuildVersionPattern)', '$2'))</_NppBuildNumber>
+    <FileVersion Condition="'$(_NppBuildNumber)' != ''">$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '$(_NppBuildVersionPattern)', '$1.$2'))</FileVersion>
+  </PropertyGroup>
+
+  <Target Name="ValidateNppFileVersion" BeforeTargets="GetAssemblyVersion" Condition="'$(_NppBuildNumber)' != ''">
+    <Error Condition="$(_NppBuildNumber.Length) &gt; 5 Or $(_NppBuildNumber) &gt; 65535"
+           Text="Windows file versions support build numbers up to 65535. Version $(Version) has build number $(_NppBuildNumber)." />
+  </Target>
 
   <ItemGroup Condition="'$(NppBundledRuntimeVersion)' != ''">
     <FrameworkReference Update="Microsoft.NETCore.App" RuntimeFrameworkVersion="$(NppBundledRuntimeVersion)" />

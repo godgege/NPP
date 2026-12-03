@@ -36,8 +36,9 @@ jobs:
         run: .\Tests\BuildChecks\Run.ps1
 
       - name: Build NPP and installers
+        id: build
         shell: pwsh
-        run: .\scripts\build.ps1 -PlatformToolset v143 -SkipPortableSync
+        run: .\scripts\build.ps1 -PlatformToolset v143
 
       - name: Check SOCKS5 connectivity behavior
         shell: pwsh
@@ -68,6 +69,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NPP-win-x64
-          path: dist
+          path: ${{ steps.build.outputs.output-path }}
           if-no-files-found: error
           retention-days: 7

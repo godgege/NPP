@@ -18,7 +18,7 @@ public sealed record ApplicationVersion(string Version, string? BuildNumber)
     {
         var parts = informationalVersion.Split('+', 2);
         var build = parts.Length == 2
-            ? Regex.Match(parts[1], @"(?:^|\.)build\.(?<number>[1-9][0-9]*(?:\.[1-9][0-9]*)?)$")
+            ? Regex.Match(parts[1], @"(?:^(?:build\.)?|\.build\.)(?<number>[1-9][0-9]*(?:\.[1-9][0-9]*)?)$")
             : Match.Empty;
         return new ApplicationVersion(parts[0], build.Success ? build.Groups["number"].Value : null);
     }

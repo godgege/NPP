@@ -10,53 +10,61 @@
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="HomePageBackgroundBrush" Color="#F6F8FB" />
-                    <SolidColorBrush x:Key="HomeSurfaceBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="HomeSoftBrush" Color="#EDF2F8" />
-                    <SolidColorBrush x:Key="HomeTextBrush" Color="#172033" />
-                    <SolidColorBrush x:Key="HomeMutedBrush" Color="#5F6D80" />
-                    <SolidColorBrush x:Key="HomeLineBrush" Color="#DFE6EF" />
-                    <SolidColorBrush x:Key="HomeAccentBrush" Color="#6556D9" />
-                    <SolidColorBrush x:Key="HomeAccentStrongBrush" Color="#5546CC" />
-                    <SolidColorBrush x:Key="HomeAccentSoftBrush" Color="#F0EEFC" />
-
-                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#6556D9" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#5546CC" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#4B3DB9" />
-                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#6556D9" />
-                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#5546CC" />
-                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#4B3DB9" />
-
-                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#5546CC" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#6556D9" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#4B3DB9" />
+                    <Color x:Key="AppListFieldColor">#F4F7FB</Color>
+                    <Color x:Key="AppListControlAccentColor">#5543CE</Color>
+                    <Color x:Key="AppListCheckGlyphColor">#FFFFFF</Color>
+                    <SolidColorBrush x:Key="AppListSurfaceBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AppListFieldBrush" Color="{ThemeResource AppListFieldColor}" />
+                    <SolidColorBrush x:Key="AppListBorderBrush" Color="#DCE4EF" />
+                    <SolidColorBrush x:Key="AppListDividerBrush" Color="#E9EEF4" />
+                    <SolidColorBrush x:Key="AppListTextBrush" Color="#17253A" />
+                    <SolidColorBrush x:Key="AppListMutedBrush" Color="#52647F" />
+                    <SolidColorBrush x:Key="AppListAccentBrush" Color="#5340BA" />
+                    <SolidColorBrush x:Key="AppListSelectionBrush" Color="#F1EEFF" />
+                    <SolidColorBrush x:Key="AppListFolderGlyphBrush" Color="#66528B" />
+                    <SolidColorBrush x:Key="AppListFolderTileBrush" Color="#EEE9F8" />
+                    <SolidColorBrush x:Key="AppListApplicationGlyphBrush" Color="#426481" />
+                    <SolidColorBrush x:Key="AppListApplicationTileBrush" Color="#E7EFF7" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="HomePageBackgroundBrush" Color="#11151C" />
-                    <SolidColorBrush x:Key="HomeSurfaceBrush" Color="#191F28" />
-                    <SolidColorBrush x:Key="HomeSoftBrush" Color="#212A36" />
-                    <SolidColorBrush x:Key="HomeTextBrush" Color="#EDF3FB" />
-                    <SolidColorBrush x:Key="HomeMutedBrush" Color="#A6B1C1" />
-                    <SolidColorBrush x:Key="HomeLineBrush" Color="#2B3542" />
-                    <SolidColorBrush x:Key="HomeAccentBrush" Color="#9A8FFF" />
-                    <SolidColorBrush x:Key="HomeAccentStrongBrush" Color="#7264E7" />
-                    <SolidColorBrush x:Key="HomeAccentSoftBrush" Color="#302D4A" />
-
-                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#7264E7" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#8377EF" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#6556D9" />
-                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#7264E7" />
-                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#8377EF" />
-                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#6556D9" />
-
-                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#7264E7" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#8377EF" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#6556D9" />
+                    <Color x:Key="AppListFieldColor">#18212E</Color>
+                    <Color x:Key="AppListControlAccentColor">#7460D9</Color>
+                    <Color x:Key="AppListCheckGlyphColor">#FFFFFF</Color>
+                    <SolidColorBrush x:Key="AppListSurfaceBrush" Color="#1D2633" />
+                    <SolidColorBrush x:Key="AppListFieldBrush" Color="{ThemeResource AppListFieldColor}" />
+                    <SolidColorBrush x:Key="AppListBorderBrush" Color="#384558" />
+                    <SolidColorBrush x:Key="AppListDividerBrush" Color="#324051" />
+                    <SolidColorBrush x:Key="AppListTextBrush" Color="#EEF3FB" />
+                    <SolidColorBrush x:Key="AppListMutedBrush" Color="#B1BFD2" />
+                    <SolidColorBrush x:Key="AppListAccentBrush" Color="#C0B2FF" />
+                    <SolidColorBrush x:Key="AppListSelectionBrush" Color="#302A4C" />
+                    <SolidColorBrush x:Key="AppListFolderGlyphBrush" Color="#D0BBEF" />
+                    <SolidColorBrush x:Key="AppListFolderTileBrush" Color="#3A3152" />
+                    <SolidColorBrush x:Key="AppListApplicationGlyphBrush" Color="#ABD0F1" />
+                    <SolidColorBrush x:Key="AppListApplicationTileBrush" Color="#293B53" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <StaticResource x:Key="AppListFieldColor" ResourceKey="SystemColorButtonFaceColor" />
+                    <StaticResource x:Key="AppListControlAccentColor" ResourceKey="SystemColorHighlightColor" />
+                    <StaticResource x:Key="AppListCheckGlyphColor" ResourceKey="SystemColorHighlightTextColor" />
+                    <StaticResource x:Key="AppListSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="AppListFieldBrush" ResourceKey="SystemColorButtonFaceColorBrush" />
+                    <StaticResource x:Key="AppListBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="AppListDividerBrush" ResourceKey="SystemColorGrayTextColorBrush" />
+                    <StaticResource x:Key="AppListTextBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="AppListMutedBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="AppListAccentBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="AppListSelectionBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="AppListFolderGlyphBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="AppListFolderTileBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="AppListApplicationGlyphBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+                    <StaticResource x:Key="AppListApplicationTileBrush" ResourceKey="SystemColorWindowColorBrush" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
             <Thickness x:Key="HomeFieldPadding">11,8,11,2</Thickness>
             <Thickness x:Key="HomeIconFieldPadding">35,8,10,2</Thickness>
+            <x:Double x:Key="AppListControlHeight">34</x:Double>
 
             <Style x:Key="HomeCaptionStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12" />
@@ -82,80 +90,23 @@
                 <Setter Property="BorderThickness" Value="1" />
             </Style>
 
-            <Style x:Key="HomeRowButtonStyle" TargetType="Button">
-                <Setter Property="Height" Value="60" />
-                <Setter Property="MinHeight" Value="60" />
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="Margin" Value="0,0,0,6" />
-                <Setter Property="Padding" Value="10,8" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Style x:Key="HomeApplicationListItemStyle" TargetType="ListViewItem">
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Padding" Value="0" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Grid>
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="InteractionOverlay"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.45"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="InteractionOverlay"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.8"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="RowRoot"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.5"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <Border x:Name="RowRoot"
-                                        Background="{TemplateBinding Background}"
-                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                        BorderThickness="{TemplateBinding BorderThickness}"
-                                        CornerRadius="{TemplateBinding CornerRadius}" />
-                                <Border x:Name="InteractionOverlay"
-                                        Background="{ThemeResource HomeAccentSoftBrush}"
-                                        CornerRadius="{TemplateBinding CornerRadius}"
-                                        Opacity="0"
-                                        IsHitTestVisible="False" />
-                                <ContentPresenter Padding="{TemplateBinding Padding}"
-                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalContentAlignment="Center" />
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
             </Style>
 
-            <Style x:Key="HomeIconButtonStyle" TargetType="Button">
-                <Setter Property="Width" Value="30" />
-                <Setter Property="Height" Value="30" />
-                <Setter Property="MinWidth" Value="30" />
-                <Setter Property="MinHeight" Value="30" />
-                <Setter Property="Padding" Value="0" />
-                <Setter Property="CornerRadius" Value="5" />
-                <Setter Property="Background" Value="{ThemeResource HomeSurfaceBrush}" />
-                <Setter Property="Foreground" Value="{ThemeResource HomeMutedBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource HomeLineBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
+            <Style x:Key="AppListCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource HomeCaptionStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource AppListMutedBrush}" />
+            </Style>
+
+            <Style x:Key="AppListToolbarButtonStyle" TargetType="Button" BasedOn="{StaticResource HomeSecondaryActionButtonStyle}">
+                <Setter Property="Height" Value="{StaticResource AppListControlHeight}" />
+                <Setter Property="MinHeight" Value="{StaticResource AppListControlHeight}" />
+                <Setter Property="Foreground" Value="{ThemeResource AppListTextBrush}" />
+                <Setter Property="Background" Value="{ThemeResource AppListFieldBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource AppListBorderBrush}" />
             </Style>
 
             <Style x:Key="HomeTextButtonStyle" TargetType="Button">
@@ -168,184 +119,6 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
             </Style>
-
-            <Style x:Key="HomeActionButtonStyle" TargetType="Button">
-                <Setter Property="Height" Value="38" />
-                <Setter Property="MinHeight" Value="38" />
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="Padding" Value="12,0" />
-                <Setter Property="FontSize" Value="13" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Grid x:Name="ActionRoot">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="ActionOverlay"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.65"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="ActionOverlay"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="1"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="ActionRoot"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.45"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <Border Background="{TemplateBinding Background}"
-                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                        BorderThickness="{TemplateBinding BorderThickness}"
-                                        CornerRadius="{TemplateBinding CornerRadius}" />
-                                <Border x:Name="ActionOverlay"
-                                        Margin="1"
-                                        Background="{ThemeResource HomeAccentSoftBrush}"
-                                        CornerRadius="7"
-                                        Opacity="0"
-                                        IsHitTestVisible="False" />
-                                <ContentPresenter Content="{TemplateBinding Content}"
-                                                  Padding="{TemplateBinding Padding}"
-                                                  Foreground="{TemplateBinding Foreground}"
-                                                  FontSize="{TemplateBinding FontSize}"
-                                                  FontWeight="{TemplateBinding FontWeight}"
-                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-
-            <Style x:Key="HomeSecondaryActionButtonStyle"
-                   TargetType="Button"
-                   BasedOn="{StaticResource HomeActionButtonStyle}">
-                <Setter Property="Foreground" Value="{ThemeResource HomeTextBrush}" />
-                <Setter Property="Background" Value="{ThemeResource HomePageBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource HomeLineBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-            </Style>
-
-            <Style x:Key="HomePrimaryActionButtonStyle"
-                   TargetType="Button"
-                   BasedOn="{StaticResource HomeActionButtonStyle}">
-                <Setter Property="Foreground" Value="White" />
-                <Setter Property="Background" Value="{ThemeResource HomeAccentStrongBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource HomeAccentStrongBrush}" />
-                <Setter Property="BorderThickness" Value="1" />
-            </Style>
-
-            <Style x:Key="HomeSegmentRadioStyle" TargetType="RadioButton">
-                <Setter Property="MinWidth" Value="0" />
-                <Setter Property="MinHeight" Value="34" />
-                <Setter Property="Height" Value="34" />
-                <Setter Property="Padding" Value="7,0" />
-                <Setter Property="FontSize" Value="13" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{ThemeResource HomeMutedBrush}" />
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
-                <Setter Property="FocusVisualMargin" Value="-2" />
-                <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource HomeAccentBrush}" />
-                <Setter Property="FocusVisualSecondaryBrush" Value="{ThemeResource HomeSurfaceBrush}" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="RadioButton">
-                            <Grid x:Name="SegmentRoot">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="InteractionOverlay"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.65"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="InteractionOverlay"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="1"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="SegmentRoot"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="0.45"
-                                                                 Duration="0" />
-                                            </Storyboard>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                    <VisualStateGroup x:Name="CheckStates">
-                                        <VisualState x:Name="Checked">
-                                            <Storyboard>
-                                                <DoubleAnimation Storyboard.TargetName="SelectedSurface"
-                                                                 Storyboard.TargetProperty="Opacity"
-                                                                 To="1"
-                                                                 Duration="0" />
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="SegmentContent"
-                                                                               Storyboard.TargetProperty="Foreground">
-                                                    <DiscreteObjectKeyFrame KeyTime="0"
-                                                                            Value="{ThemeResource HomeAccentBrush}" />
-                                                </ObjectAnimationUsingKeyFrames>
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Unchecked" />
-                                        <VisualState x:Name="Indeterminate" />
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-
-                                <Border x:Name="SelectedSurface"
-                                        Background="{ThemeResource HomeAccentSoftBrush}"
-                                        BorderBrush="{ThemeResource HomeAccentBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="7"
-                                        Opacity="0"
-                                        IsHitTestVisible="False" />
-                                <Border x:Name="InteractionOverlay"
-                                        Margin="1"
-                                        Background="{ThemeResource HomeAccentSoftBrush}"
-                                        CornerRadius="6"
-                                        Opacity="0"
-                                        IsHitTestVisible="False" />
-                                <ContentPresenter x:Name="SegmentContent"
-                                                  Content="{TemplateBinding Content}"
-                                                  Padding="{TemplateBinding Padding}"
-                                                  Foreground="{TemplateBinding Foreground}"
-                                                  FontSize="{TemplateBinding FontSize}"
-                                                  FontWeight="{TemplateBinding FontWeight}"
-                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
         </ResourceDictionary>
     </Page.Resources>
 
@@ -355,66 +128,63 @@
               Padding="22,14,22,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0"
-                MinHeight="78"
-                Padding="14,12"
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel VerticalAlignment="Center" Spacing="2">
+                <TextBlock Text="应用分流" FontSize="18" FontWeight="SemiBold"
+                           Foreground="{ThemeResource HomeTextBrush}" />
+                <TextBlock Text="将选中应用转发至指定 SOCKS5 入口"
+                           Style="{StaticResource HomeCaptionStyle}" />
+            </StackPanel>
+            <Button HorizontalAlignment="Right" VerticalAlignment="Center"
+                    AutomationProperties.Name="分流设置"
+                    IsEnabled="{x:Bind ViewModel.CanBrowseApplications, Mode=OneWay}"
+                    Click="AdvancedSettings_Click"
+                    Style="{StaticResource HomeSecondaryActionButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    <TextBlock Text="分流设置" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <Border Grid.Row="1"
+                MinHeight="92"
+                Padding="20,16"
                 CornerRadius="10"
                 Background="{ThemeResource HomeSurfaceBrush}"
                 BorderBrush="{ThemeResource HomeLineBrush}"
                 BorderThickness="1">
-            <Grid ColumnSpacing="12" RowSpacing="10">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+            <Grid ColumnSpacing="14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="180" />
-                    <ColumnDefinition Width="104" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="95" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0"
-                            Orientation="Horizontal"
                             VerticalAlignment="Center"
-                            Spacing="9">
-                    <Border Width="32"
-                            Height="32"
-                            CornerRadius="8"
-                            Background="{ThemeResource HomeAccentSoftBrush}">
-                        <Viewbox Width="15" Height="15">
-                            <Grid Width="24" Height="24">
-                                <Path Data="M 12,2 L 20,5 V 11 C 20,16 16.5,20 12,22 C 7.5,20 4,16 4,11 V 5 Z"
-                                      Stroke="{ThemeResource HomeAccentBrush}"
-                                      StrokeThickness="1.8" />
-                                <Path Data="M 8,11.5 L 10.8,14.2 L 16.5,8.5"
-                                      Stroke="{ThemeResource HomeAccentBrush}"
-                                      StrokeThickness="1.8"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round" />
-                            </Grid>
-                        </Viewbox>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                        <TextBlock Text="SOCKS5 本地代理" FontSize="13" FontWeight="SemiBold" />
-                        <TextBlock Text="单端口流量入口" FontSize="12" Foreground="{ThemeResource HomeMutedBrush}" />
-                    </StackPanel>
+                            Spacing="2">
+                    <TextBlock Text="SOCKS5 代理入口" FontSize="14" FontWeight="SemiBold" />
+                    <TextBlock Text="内置节点或外部代理均可使用" FontSize="12" Foreground="{ThemeResource HomeMutedBrush}" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="1" Spacing="3">
+                <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                     <TextBlock Text="地址" FontSize="12" Foreground="{ThemeResource HomeMutedBrush}" />
                      <TextBox x:Name="ProxyHostTextBox"
                               AutomationProperties.Name="代理地址"
                               Text="{x:Bind ViewModel.ProxyHost, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             IsEnabled="{x:Bind ViewModel.IsHostEditable, Mode=OneWay}"
+                             IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                              PlaceholderText="127.0.0.1"
+                             Background="{ThemeResource HomeSurfaceBrush}"
                              Style="{StaticResource HomeFieldStyle}" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Spacing="3">
+                <StackPanel Grid.Column="2" Spacing="5" VerticalAlignment="Center">
                     <TextBlock Text="端口" FontSize="12" Foreground="{ThemeResource HomeMutedBrush}" />
                     <TextBox x:Name="ProxyPortTextBox"
                              AutomationProperties.Name="代理端口"
@@ -423,100 +193,61 @@
                              Text="{x:Bind ViewModel.ProxyPort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                              PlaceholderText="10808"
+                             Background="{ThemeResource HomeSurfaceBrush}"
                              Style="{StaticResource HomeFieldStyle}" />
                 </StackPanel>
 
-                <StackPanel Grid.Column="3" Spacing="3">
-                    <TextBlock Text="地址"
-                               FontSize="12"
-                               Opacity="0"
-                               IsHitTestVisible="False" />
-                    <CheckBox AutomationProperties.Name="使用本机地址"
-                              IsChecked="{x:Bind ViewModel.UseLocalhostOverride, Mode=TwoWay}"
-                              IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
-                              Content="本机地址"
-                              FontSize="13"
-                              Height="36"
-                              MinHeight="36"
-                              Padding="8,0,0,0"
-                              VerticalAlignment="Center"
-                              VerticalContentAlignment="Center">
-                        <CheckBox.Resources>
-                            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#5546CC" />
-                            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#6556D9" />
-                            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#4B3DB9" />
-                        </CheckBox.Resources>
-                    </CheckBox>
-                </StackPanel>
-
-                <Grid Grid.Row="1" Grid.ColumnSpan="4" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Grid ColumnSpacing="7" VerticalAlignment="Center">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                 Fill="{x:Bind Connectivity.Home.IndicatorBrush, Mode=OneWay}" />
-                        <TextBlock x:Name="ConnectivityStatusText" Grid.Column="1" FontSize="12"
-                                   TextTrimming="CharacterEllipsis" MaxLines="1"
-                                   Foreground="{ThemeResource HomeMutedBrush}"
-                                   Text="{x:Bind Connectivity.Home.Message, Mode=OneWay}"
-                                   ToolTipService.ToolTip="{x:Bind Connectivity.Home.Tooltip, Mode=OneWay}" />
-                    </Grid>
-
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                        <Button Height="36" MinHeight="36" Padding="10,0"
-                                AutomationProperties.Name="高级代理设置"
-                                Content="高级"
-                                IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
-                                Click="AdvancedSettings_Click"
-                                Style="{StaticResource HomeSecondaryActionButtonStyle}" />
-                        <Button x:Name="CheckConnectivityButton"
-                                Height="36" MinHeight="36" Padding="10,0"
-                                AutomationProperties.Name="检测 SOCKS5 连通"
-                                Content="{x:Bind Connectivity.Home.ButtonText, Mode=OneWay}"
-                                IsEnabled="{x:Bind Connectivity.Home.CanCheck, Mode=OneWay}"
-                                ToolTipService.ToolTip="通过当前 SOCKS5 访问测试地址，无需开启应用分流"
-                                Click="CheckConnectivity_Click"
-                                Style="{StaticResource HomeSecondaryActionButtonStyle}" />
-                        <Button x:Name="RoutingStartStopButton"
-                                Height="36" MinHeight="36" MinWidth="120" Padding="10,0"
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8"
+                            VerticalAlignment="Center" Margin="0,21,0,0">
+                    <Button x:Name="CheckConnectivityButton" Width="36" MinWidth="36"
+                            Height="36" MinHeight="36" Padding="0"
+                            AutomationProperties.Name="检测代理连通性"
+                            AutomationProperties.HelpText="{x:Bind Connectivity.Home.Message, Mode=OneWay}"
+                            Background="{ThemeResource HomeSurfaceBrush}"
+                            Click="CheckConnectivity_Click" Style="{StaticResource HomeSecondaryActionButtonStyle}">
+                        <ToolTipService.ToolTip>
+                            <ToolTip Placement="Top">
+                                <TextBlock Text="{x:Bind Connectivity.Home.Message, Mode=OneWay}"
+                                           TextWrapping="Wrap" MaxWidth="420" />
+                            </ToolTip>
+                        </ToolTipService.ToolTip>
+                        <FontIcon Glyph="&#xE945;" FontSize="18"
+                                  Foreground="{x:Bind Connectivity.Home.IndicatorBrush, Mode=OneWay}" />
+                    </Button>
+                    <Button x:Name="RoutingStartStopButton"
+                                Height="36" MinHeight="36" MinWidth="104" Padding="12,0"
+                                VerticalAlignment="Center"
                                 AutomationProperties.Name="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                 Command="{x:Bind ViewModel.StartStopCommand}"
-                                Background="{ThemeResource HomeAccentSoftBrush}"
-                                BorderBrush="{ThemeResource HomeAccentBrush}"
-                                Style="{StaticResource HomeSecondaryActionButtonStyle}">
+                                Style="{StaticResource HomePrimaryActionButtonStyle}">
+                            <FlyoutBase.AttachedFlyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <StackPanel MaxWidth="320" Spacing="6">
+                                        <TextBlock x:Name="RoutingFeedbackTitle" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="RoutingStartFeedbackText"
+                                                   FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource HomeMutedBrush}" />
+                                    </StackPanel>
+                                </Flyout>
+                            </FlyoutBase.AttachedFlyout>
                             <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                         Fill="{x:Bind ViewModel.RoutingStatusBrush, Mode=OneWay}" />
+                                <FontIcon Glyph="{x:Bind ViewModel.RoutingButtonGlyph, Mode=OneWay}" FontSize="14" />
                                 <TextBlock Text="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
-                </Grid>
-
+                </StackPanel>
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1" Margin="0,12,0,0" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
+        <Grid Grid.Row="2" Margin="0,12,0,0">
             <Border x:Name="AppSelectionCard"
-                    Grid.Column="0"
                     MinHeight="0"
                     Padding="0"
                     CornerRadius="10"
-                    Background="{ThemeResource HomeSurfaceBrush}"
-                    BorderBrush="{ThemeResource HomeLineBrush}"
+                    Background="{ThemeResource AppListSurfaceBrush}"
+                    BorderBrush="{ThemeResource AppListBorderBrush}"
                     BorderThickness="1">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -525,432 +256,354 @@
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0"
-                            MinHeight="63"
+                            MinHeight="52"
                             Padding="14,10"
-                            BorderBrush="{ThemeResource HomeLineBrush}"
+                            BorderBrush="{ThemeResource AppListDividerBrush}"
                             BorderThickness="0,0,0,1">
-                        <Grid ColumnSpacing="16">
+                        <Grid ColumnSpacing="10" SizeChanged="ApplicationListHeader_SizeChanged">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="214" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="添加应用" Style="{StaticResource HomePanelTitleStyle}" />
-                                <TextBlock Text="{x:Bind ViewModel.ApplicationSelectionStatusText, Mode=OneWay}"
-                                           TextTrimming="CharacterEllipsis"
-                                           Style="{StaticResource HomeCaptionStyle}" />
+                            <StackPanel x:Name="ApplicationListHeaderTitle"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Spacing="9">
+                                <TextBlock Text="应用"
+                                           VerticalAlignment="Center"
+                                           Foreground="{ThemeResource AppListTextBrush}"
+                                           Style="{StaticResource HomePanelTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.SelectedAppsTitle, Mode=OneWay}"
+                                           VerticalAlignment="Center"
+                                           Style="{StaticResource AppListCaptionStyle}" />
+                                <Button Content="清除勾选"
+                                        Visibility="{x:Bind ViewModel.ClearApplicationSelectionVisibility, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource AppListAccentBrush}"
+                                        ToolTipService.ToolTip="取消全部勾选，保留已添加的条目"
+                                        Style="{StaticResource HomeTextButtonStyle}"
+                                        Click="ClearSelection_Click" />
+                                <Border Padding="7,2" CornerRadius="6"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource AppListFieldBrush}"
+                                        Visibility="{x:Bind ViewModel.RunningRuleLockVisibility, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <FontIcon Glyph="&#xE72E;"
+                                                  FontSize="12"
+                                                  VerticalAlignment="Center"
+                                                  Foreground="{ThemeResource AppListMutedBrush}" />
+                                        <TextBlock Text="运行中 · 规则已锁定"
+                                                   Style="{StaticResource AppListCaptionStyle}" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
 
-                            <Border Grid.Column="1"
-                                    Width="214"
-                                    Height="42"
-                                    Padding="3"
-                                    CornerRadius="10"
-                                    Background="{ThemeResource HomePageBackgroundBrush}"
-                                    BorderBrush="{ThemeResource HomeLineBrush}"
-                                    BorderThickness="1">
-                                <Grid ColumnSpacing="2">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <RadioButton Grid.Column="0"
-                                                 AutomationProperties.Name="应用列表模式"
-                                                 GroupName="AppSourceMode"
-                                                 Style="{StaticResource HomeSegmentRadioStyle}"
-                                                 IsChecked="{x:Bind ViewModel.UseAppListSource, Mode=TwoWay}">
-                                        <StackPanel Orientation="Horizontal"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    Spacing="7">
-                                            <FontIcon Glyph="&#xE71D;" FontSize="14" />
-                                            <TextBlock Text="应用列表" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </RadioButton>
-                                    <RadioButton Grid.Column="1"
-                                                 AutomationProperties.Name="目录查找模式"
-                                                 GroupName="AppSourceMode"
-                                                 Style="{StaticResource HomeSegmentRadioStyle}"
-                                                 IsChecked="{x:Bind ViewModel.UseDirectorySearchSource, Mode=TwoWay}">
-                                        <StackPanel Orientation="Horizontal"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    Spacing="7">
-                                            <FontIcon Glyph="&#xE8B7;" FontSize="14" />
-                                            <TextBlock Text="目录查找" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </RadioButton>
-                                </Grid>
-                            </Border>
-                        </Grid>
-                    </Border>
-
-                    <Grid Grid.Row="1"
-                          Padding="14,14,14,18"
-                          Visibility="{x:Bind ViewModel.AppListSourceVisibility, Mode=OneWay}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <Grid Grid.Row="0" Height="38">
-                            <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     AutomationProperties.Name="搜索应用"
-                                     PlaceholderText="{x:Bind ViewModel.AppsSearchPlaceholder, Mode=OneWay}"
-                                     Style="{StaticResource HomeFieldStyle}"
-                                     Height="38"
-                                     Padding="{StaticResource HomeIconFieldPadding}" />
-                            <FontIcon Glyph="&#xE721;"
-                                      Width="14"
-                                      Height="14"
-                                      Margin="11,0,0,0"
-                                      HorizontalAlignment="Left"
-                                      VerticalAlignment="Center"
-                                      FontSize="14"
-                                      Foreground="{ThemeResource HomeMutedBrush}"
-                                      IsHitTestVisible="False" />
-                        </Grid>
-
-                        <ListView Grid.Row="1"
-                                  Margin="0,10,0,0"
-                                  ItemsSource="{x:Bind ViewModel.FilteredApps}"
-                                  SelectionMode="None"
-                                  IsItemClickEnabled="False"
-                                  HorizontalContentAlignment="Stretch"
-                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
-                            <ListView.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <ItemsStackPanel Orientation="Vertical" />
-                                </ItemsPanelTemplate>
-                            </ListView.ItemsPanel>
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem">
-                                    <Setter Property="MinHeight" Value="0" />
-                                    <Setter Property="Margin" Value="0" />
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="models:InstalledApp">
-                                         <Button Tag="{x:Bind}"
-                                                AutomationProperties.Name="{x:Bind Name}"
-                                                Style="{StaticResource HomeRowButtonStyle}"
-                                                Background="{x:Bind RowBackground, Mode=OneWay}"
-                                                BorderBrush="{x:Bind RowBorderBrush, Mode=OneWay}"
-                                                Click="AppRow_Click">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="20" />
-                                                    <ColumnDefinition Width="36" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0"
-                                                        Width="18"
-                                                        Height="18"
-                                                        CornerRadius="5"
-                                                        Background="{x:Bind CheckBackground, Mode=OneWay}"
-                                                        BorderBrush="{x:Bind CheckBorderBrush, Mode=OneWay}"
-                                                        BorderThickness="1">
-                                                    <FontIcon Glyph="&#xE73E;"
-                                                              FontSize="12"
-                                                              Foreground="White"
-                                                              Visibility="{x:Bind CheckVisibility, Mode=OneWay}" />
-                                                </Border>
-                                                <Border Grid.Column="1"
-                                                        Width="36"
-                                                        Height="36"
-                                                        CornerRadius="8"
-                                                        Background="{x:Bind LogoBackground}">
-                                                    <Grid>
-                                                        <TextBlock Text="{x:Bind Initial}"
-                                                                   FontSize="13"
-                                                                   FontWeight="Medium"
-                                                                   Foreground="{x:Bind LogoForeground}"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center"
-                                                                   Visibility="{x:Bind LogoTextVisibility}" />
-                                                        <FontIcon Glyph="&#xE724;"
-                                                                  FontSize="13"
-                                                                  Foreground="{x:Bind LogoForeground}"
-                                                                  Visibility="{x:Bind TelegramIconVisibility}" />
-                                                        <FontIcon Glyph="&#xE7B8;"
-                                                                  FontSize="13"
-                                                                  Foreground="{x:Bind LogoForeground}"
-                                                                  Visibility="{x:Bind PackageIconVisibility}" />
-                                                    </Grid>
-                                                </Border>
-                                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                                    <TextBlock Text="{x:Bind Name}"
-                                                               FontSize="13"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{ThemeResource HomeTextBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                     <TextBlock Text="{x:Bind InstallPath}"
-                                                               FontSize="12"
-                                                               Foreground="{ThemeResource HomeMutedBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               ToolTipService.ToolTip="{x:Bind InstallPath}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </Grid>
-
-                    <Grid Grid.Row="1"
-                          Padding="14,14,14,18"
-                          Visibility="{x:Bind ViewModel.DirectorySourceVisibility, Mode=OneWay}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <Grid Grid.Row="0" Height="38" ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="76" />
-                                <ColumnDefinition Width="64" />
-                            </Grid.ColumnDefinitions>
-                            <Grid>
-                                <TextBox Text="{x:Bind ViewModel.DirectoryPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         AutomationProperties.Name="目录路径"
-                                         PlaceholderText="选择或粘贴目录路径"
-                                          Style="{StaticResource HomeFieldStyle}"
-                                          Height="38"
-                                          Padding="{StaticResource HomeIconFieldPadding}" />
-                                <FontIcon Glyph="&#xE8B7;"
+                            <Grid x:Name="ApplicationListHeaderControls"
+                                  Grid.Column="1"
+                                  Height="{StaticResource AppListControlHeight}"
+                                  VerticalAlignment="Center"
+                                  ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="搜索应用"
+                                         PlaceholderText="搜索名称或路径"
+                                         Style="{StaticResource HomeFieldStyle}"
+                                         Height="{StaticResource AppListControlHeight}"
+                                         MinHeight="{StaticResource AppListControlHeight}"
+                                         Background="{ThemeResource AppListFieldBrush}"
+                                         BorderBrush="{ThemeResource AppListBorderBrush}"
+                                         Foreground="{ThemeResource AppListTextBrush}"
+                                         PlaceholderForeground="{ThemeResource AppListMutedBrush}"
+                                         Padding="{StaticResource HomeIconFieldPadding}" />
+                                <FontIcon Glyph="&#xE721;"
                                           Width="14"
                                           Height="14"
                                           Margin="11,0,0,0"
                                           HorizontalAlignment="Left"
                                           VerticalAlignment="Center"
                                           FontSize="14"
-                                          Foreground="{ThemeResource HomeMutedBrush}"
+                                          Foreground="{ThemeResource AppListMutedBrush}"
                                           IsHitTestVisible="False" />
+                                <Button Grid.Column="1"
+                                        AutomationProperties.Name="刷新应用列表"
+                                        ToolTipService.ToolTip="重新发现已安装的应用，保留现有分流规则"
+                                        Command="{x:Bind ViewModel.RefreshAppsCommand}"
+                                        Style="{StaticResource AppListToolbarButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                        <TextBlock Text="{x:Bind ViewModel.RefreshAppsButtonText, Mode=OneWay}"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2"
+                                        AutomationProperties.Name="添加文件"
+                                        ToolTipService.ToolTip="添加一个 EXE 文件"
+                                        Command="{x:Bind ViewModel.AddApplicationFileCommand}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
+                                        Foreground="{ThemeResource AppListAccentBrush}"
+                                        Style="{StaticResource AppListToolbarButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8A5;" FontSize="14" />
+                                        <TextBlock Text="添加文件" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="3"
+                                        AutomationProperties.Name="添加文件夹"
+                                        ToolTipService.ToolTip="勾选后包含文件夹及其子文件夹中的 EXE"
+                                        Command="{x:Bind ViewModel.AddApplicationFolderCommand}"
+                                        IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
+                                        Foreground="{ThemeResource AppListAccentBrush}"
+                                        Style="{StaticResource AppListToolbarButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+                                        <TextBlock Text="添加文件夹" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                             </Grid>
-                            <Button Grid.Column="1"
-                                    AutomationProperties.Name="浏览目录"
-                                    Command="{x:Bind ViewModel.BrowseDirectoryCommand}"
-                                    Style="{StaticResource HomeSecondaryActionButtonStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE8B7;" FontSize="14" />
-                                    <TextBlock Text="浏览" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ScanDirectoryButton"
-                                    Grid.Column="2"
-                                    AutomationProperties.Name="扫描目录"
-                                    Command="{x:Bind ViewModel.ScanDirectoryCommand}"
-                                    IsEnabled="{x:Bind ViewModel.CanScanDirectory, Mode=OneWay}"
-                                    Style="{StaticResource HomePrimaryActionButtonStyle}"
-                                    Content="{x:Bind ViewModel.DirectoryScanButtonText, Mode=OneWay}" />
                         </Grid>
+                    </Border>
 
-                        <Grid Grid.Row="1" Height="46" Margin="0,8,0,0">
-                            <ToggleSwitch IsOn="{x:Bind ViewModel.ScanSubdirectories, Mode=TwoWay}"
-                                          MinWidth="0"
-                                          HorizontalAlignment="Left"
-                                          VerticalAlignment="Center"
-                                          FontSize="13"
-                                          OnContent="包含子目录"
-                                          OffContent="包含子目录"
-                                          AutomationProperties.Name="包含子目录">
-                                <ToggleSwitch.Resources>
-                                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#6556D9" />
-                                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#5546CC" />
-                                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#4B3DB9" />
-                                    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#6556D9" />
-                                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#5546CC" />
-                                    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#4B3DB9" />
-                                </ToggleSwitch.Resources>
-                            </ToggleSwitch>
-                            <TextBlock Text="仅识别可执行程序"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       Style="{StaticResource HomeCaptionStyle}" />
-                            <Border Height="1"
-                                    VerticalAlignment="Bottom"
-                                    Background="{ThemeResource HomeLineBrush}" />
-                        </Grid>
+                    <Grid Grid.Row="1" Padding="14,0,14,18">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="2">
-                            <StackPanel Margin="16,28,16,24"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center"
-                                        Spacing="8"
-                                        Visibility="{x:Bind ViewModel.DirectoryEmptyStateVisibility, Mode=OneWay}">
-                                <Border Width="46"
-                                        Height="46"
-                                        Margin="0,0,0,4"
-                                        HorizontalAlignment="Center"
-                                        CornerRadius="14"
-                                        Background="{ThemeResource HomeAccentSoftBrush}">
-                                    <FontIcon Glyph="&#xE8B7;"
-                                              FontSize="20"
-                                              Foreground="{ThemeResource HomeAccentBrush}" />
-                                </Border>
-                                <TextBlock Text="{x:Bind ViewModel.DirectoryEmptyTitle, Mode=OneWay}"
-                                           HorizontalAlignment="Center"
-                                           FontSize="14"
-                                           FontWeight="SemiBold"
-                                           Foreground="{ThemeResource HomeTextBrush}" />
-                                <TextBlock Text="{x:Bind ViewModel.DirectoryEmptyDescription, Mode=OneWay}"
-                                           MaxWidth="320"
-                                           HorizontalAlignment="Center"
-                                           TextAlignment="Center"
-                                           TextWrapping="Wrap"
-                                           Style="{StaticResource HomeCaptionStyle}" />
-                            </StackPanel>
-
-                            <ListView ItemsSource="{x:Bind ViewModel.DirectoryProcesses}"
-                                      SelectionMode="None"
-                                      Padding="0"
-                                      Margin="0,10,0,0"
-                                      Visibility="{x:Bind ViewModel.DirectoryProcessListVisibility, Mode=OneWay}">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="models:ProcessEntry">
-                                        <CheckBox IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
-                                                  Click="DirectoryProcessCheckBox_Click"
-                                                  Tag="{x:Bind}"
-                                                  FontSize="13"
-                                                  Content="{x:Bind FileName}" />
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                        </Grid>
-                    </Grid>
-                </Grid>
-            </Border>
-
-            <Border x:Name="ProxyRulesCard"
-                    Grid.Column="1"
-                    MinHeight="0"
-                    Padding="14"
-                    CornerRadius="10"
-                    Background="{ThemeResource HomeSurfaceBrush}"
-                    BorderBrush="{ThemeResource HomeLineBrush}"
-                    BorderThickness="1">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0">
-                        <TextBlock Text="代理应用"
+                        <ListView Margin="0,6,0,0"
+                                  AutomationProperties.Name="应用列表"
+                                  ItemsSource="{x:Bind ViewModel.FilteredApps}"
+                                  SelectionMode="None"
+                                  IsItemClickEnabled="False"
+                                  HorizontalContentAlignment="Stretch"
+                                  ItemContainerStyle="{StaticResource HomeApplicationListItemStyle}"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListView.Resources>
+                                <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+                                <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+                                <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="{ThemeResource AppListFieldColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{ThemeResource AppListControlAccentColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="{ThemeResource AppListControlAccentColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="{ThemeResource AppListControlAccentColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{ThemeResource AppListControlAccentColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="{ThemeResource AppListControlAccentColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="{ThemeResource AppListControlAccentColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="{ThemeResource AppListCheckGlyphColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="{ThemeResource AppListCheckGlyphColor}" />
+                                <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="{ThemeResource AppListCheckGlyphColor}" />
+                            </ListView.Resources>
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsStackPanel Orientation="Vertical" />
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
+                            <ListView.ItemTemplate>
+                                 <DataTemplate x:DataType="models:ApplicationListItem">
+                                     <Grid ColumnSpacing="4"
+                                           BorderBrush="{ThemeResource AppListDividerBrush}"
+                                           BorderThickness="0,0,0,1">
+                                         <Grid.RowDefinitions>
+                                             <RowDefinition Height="Auto" />
+                                             <RowDefinition Height="Auto" />
+                                         </Grid.RowDefinitions>
+                                         <Grid.ColumnDefinitions>
+                                             <ColumnDefinition Width="36" />
+                                             <ColumnDefinition Width="*" />
+                                         </Grid.ColumnDefinitions>
+                                         <Border Grid.ColumnSpan="2"
+                                                 Height="55"
+                                                 CornerRadius="7"
+                                                 VerticalAlignment="Top"
+                                                 IsHitTestVisible="False"
+                                                 Background="{ThemeResource AppListSelectionBrush}"
+                                                 Visibility="{x:Bind SelectionHighlightVisibility, Mode=OneWay}" />
+                                         <CheckBox MinWidth="0"
+                                                   MinHeight="56"
+                                                   Padding="0"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Top"
+                                                   AutomationProperties.Name="{x:Bind Name}"
+                                                   AutomationProperties.HelpText="启用或取消此应用的代理规则"
+                                                   ToolTipService.ToolTip="代理此应用"
+                                                   Tag="{x:Bind}"
+                                                   IsChecked="{x:Bind IsSelected, Mode=OneWay}"
+                                                   IsEnabled="{x:Bind IsEditable, Mode=OneWay}"
+                                                   Click="AppCheckBox_Click" />
+                                         <Expander Grid.Column="1"
+                                                   MinHeight="56"
+                                                   Padding="6,0,12,5"
+                                                   Background="Transparent"
+                                                   BorderBrush="Transparent"
+                                                   HorizontalAlignment="Stretch"
+                                                   HorizontalContentAlignment="Stretch"
+                                                   VerticalAlignment="Top"
+                                                   AutomationProperties.Name="{x:Bind Name}"
+                                                   IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
+                                                   Expanding="ApplicationDetails_Expanding">
+                                             <Expander.Header>
+                                                 <Grid ColumnSpacing="9" Margin="-12,0,0,0">
+                                                     <Grid.ColumnDefinitions>
+                                                         <ColumnDefinition Width="34" />
+                                                         <ColumnDefinition Width="*" />
+                                                     </Grid.ColumnDefinitions>
+                                                     <Border Width="34" Height="34" CornerRadius="8"
+                                                             Background="{ThemeResource AppListApplicationTileBrush}">
+                                                         <Grid>
+                                                             <Border CornerRadius="8"
+                                                                     Background="{ThemeResource AppListFolderTileBrush}"
+                                                                     Visibility="{x:Bind FolderIconVisibility}" />
+                                                             <TextBlock Text="{x:Bind Initial}"
+                                                                        Visibility="{x:Bind ApplicationIconVisibility}"
+                                                                        HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Center"
+                                                                        FontSize="13"
+                                                                        FontWeight="Medium"
+                                                                        Foreground="{ThemeResource AppListApplicationGlyphBrush}" />
+                                                             <FontIcon Glyph="&#xE8B7;"
+                                                                       Visibility="{x:Bind FolderIconVisibility}"
+                                                                       FontSize="15"
+                                                                       Foreground="{ThemeResource AppListFolderGlyphBrush}" />
+                                                             <FontIcon Glyph="&#xE8A5;"
+                                                                       Visibility="{x:Bind ExecutableIconVisibility}"
+                                                                       FontSize="15"
+                                                                       Foreground="{ThemeResource AppListApplicationGlyphBrush}" />
+                                                         </Grid>
+                                                     </Border>
+                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                         <TextBlock Text="{x:Bind Name}"
+                                                                    FontSize="13"
+                                                                    FontWeight="SemiBold"
+                                                                    Foreground="{ThemeResource AppListTextBrush}"
+                                                                    TextTrimming="CharacterEllipsis" />
+                                                         <TextBlock Text="{x:Bind InstallPath}"
+                                                                    Style="{StaticResource AppListCaptionStyle}"
+                                                                    TextTrimming="CharacterEllipsis"
+                                                                    ToolTipService.ToolTip="{x:Bind InstallPath}" />
+                                                     </StackPanel>
+                                                 </Grid>
+                                             </Expander.Header>
+                                             <Border x:Name="ApplicationDetails"
+                                                     x:Load="{x:Bind IsExpanded, Mode=OneWay}"
+                                                     Margin="9,2,0,0"
+                                                     Padding="12,0,0,2"
+                                                     BorderBrush="{ThemeResource AppListDividerBrush}"
+                                                     BorderThickness="1,0,0,0">
+                                                 <StackPanel Spacing="3">
+                                                     <Grid MinHeight="24" ColumnSpacing="8">
+                                                         <Grid.ColumnDefinitions>
+                                                             <ColumnDefinition Width="*" />
+                                                             <ColumnDefinition Width="Auto" />
+                                                         </Grid.ColumnDefinitions>
+                                                         <TextBlock VerticalAlignment="Center"
+                                                                    Style="{StaticResource AppListCaptionStyle}">
+                                                             <Run Text="可执行程序 · " />
+                                                             <Run Text="{x:Bind Executables.Count, Mode=OneWay}" />
+                                                         </TextBlock>
+                                                         <StackPanel Grid.Column="1"
+                                                                     Orientation="Horizontal"
+                                                                     HorizontalAlignment="Right"
+                                                                     Spacing="6">
+                                                             <Button Content="添加 EXE"
+                                                                     MinHeight="24"
+                                                                     Foreground="{ThemeResource AppListAccentBrush}"
+                                                                     Style="{StaticResource HomeTextButtonStyle}"
+                                                                     Tag="{x:Bind RuleGroup, Mode=OneWay}"
+                                                                     Visibility="{x:Bind RuleActionsVisibility, Mode=OneWay}"
+                                                                     IsEnabled="{x:Bind CanAddExecutable, Mode=OneWay}"
+                                                                     Click="AddExeToGroup_Click" />
+                                                             <Button Content="从列表移除"
+                                                                     MinHeight="24"
+                                                                     Foreground="{ThemeResource AppListMutedBrush}"
+                                                                     Style="{StaticResource HomeTextButtonStyle}"
+                                                                     Tag="{x:Bind}"
+                                                                     Visibility="{x:Bind RemoveVisibility}"
+                                                                     IsEnabled="{x:Bind IsEditable, Mode=OneWay}"
+                                                                     Click="RemoveApplicationEntry_Click" />
+                                                         </StackPanel>
+                                                     </Grid>
+                                                     <TextBlock Text="{x:Bind DetailsMessage, Mode=OneWay}"
+                                                                Visibility="{x:Bind DetailsMessageVisibility, Mode=OneWay}"
+                                                                Style="{StaticResource AppListCaptionStyle}"
+                                                                TextWrapping="Wrap" />
+                                                     <ItemsControl ItemsSource="{x:Bind Executables, Mode=OneWay}"
+                                                                   AutomationProperties.Name="可执行程序">
+                                                         <ItemsControl.ItemTemplate>
+                                                             <DataTemplate x:DataType="models:ProcessEntry">
+                                                                 <Grid MinHeight="24" ColumnSpacing="7"
+                                                                       Background="Transparent"
+                                                                       ToolTipService.ToolTip="{x:Bind FullPath}">
+                                                                     <Grid.ColumnDefinitions>
+                                                                         <ColumnDefinition Width="16" />
+                                                                         <ColumnDefinition Width="Auto" />
+                                                                         <ColumnDefinition Width="*" />
+                                                                     </Grid.ColumnDefinitions>
+                                                                     <FontIcon Glyph="&#xE8A5;"
+                                                                               FontSize="12"
+                                                                               Foreground="{ThemeResource AppListMutedBrush}" />
+                                                                     <TextBlock Grid.Column="1"
+                                                                                Text="{x:Bind FileName}"
+                                                                                MaxWidth="200"
+                                                                                VerticalAlignment="Center"
+                                                                                FontFamily="Cascadia Mono, Consolas"
+                                                                                FontSize="12"
+                                                                                FontWeight="Medium"
+                                                                                Foreground="{ThemeResource AppListTextBrush}"
+                                                                                TextTrimming="CharacterEllipsis" />
+                                                                     <TextBlock Grid.Column="2"
+                                                                                Text="{x:Bind DirectoryPath}"
+                                                                                VerticalAlignment="Center"
+                                                                                Style="{StaticResource AppListCaptionStyle}"
+                                                                                TextTrimming="CharacterEllipsis" />
+                                                                 </Grid>
+                                                             </DataTemplate>
+                                                         </ItemsControl.ItemTemplate>
+                                                     </ItemsControl>
+                                                 </StackPanel>
+                                             </Border>
+                                         </Expander>
+                                         <TextBlock Grid.Row="1" Grid.Column="1"
+                                                    Margin="59,0,16,8"
+                                                    Text="{x:Bind SelectionMessage, Mode=OneWay}"
+                                                    Visibility="{x:Bind SelectionMessageVisibility, Mode=OneWay}"
+                                                    AutomationProperties.LiveSetting="Polite"
+                                                    TextWrapping="Wrap"
+                                                    Style="{StaticResource AppListCaptionStyle}" />
+                                     </Grid>
+                                 </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <TextBlock Text="没有匹配的应用"
+                                   Style="{StaticResource AppListCaptionStyle}"
+                                   HorizontalAlignment="Center"
                                    VerticalAlignment="Center"
-                                   Style="{StaticResource HomePanelTitleStyle}" />
-                        <Button Content="清空"
-                                HorizontalAlignment="Right"
-                                Style="{StaticResource HomeTextButtonStyle}"
-                                Foreground="{ThemeResource HomeAccentBrush}"
-                                Click="ClearSelection_Click" />
+                                   Visibility="{x:Bind ViewModel.ApplicationListEmptyVisibility, Mode=OneWay}" />
+                        <Border Grid.Row="1"
+                                Margin="0,5,0,0" Padding="0,7,0,0"
+                                BorderBrush="{ThemeResource AppListDividerBrush}"
+                                BorderThickness="0,1,0,0"
+                                Visibility="{x:Bind ViewModel.ApplicationSelectionStatusVisibility, Mode=OneWay}">
+                            <TextBlock Text="{x:Bind ViewModel.ApplicationSelectionStatusText, Mode=OneWay}"
+                                       AutomationProperties.LiveSetting="Polite"
+                                       ToolTipService.ToolTip="{x:Bind ViewModel.ApplicationSelectionStatusText, Mode=OneWay}"
+                                       TextTrimming="CharacterEllipsis"
+                                       Style="{StaticResource AppListCaptionStyle}" />
+                        </Border>
                     </Grid>
-
-                    <ScrollViewer Grid.Row="1"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <ItemsControl ItemsSource="{x:Bind ViewModel.ProcessGroups}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="models:ProcessGroup">
-                                        <Border Margin="0,10,0,0"
-                                                Padding="12"
-                                                CornerRadius="9"
-                                                Background="{ThemeResource HomeSoftBrush}">
-                                            <Grid RowSpacing="8">
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                </Grid.RowDefinitions>
-                                                <Grid Grid.Row="0" ColumnSpacing="7">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="36" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="30" />
-                                                        <ColumnDefinition Width="30" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0"
-                                                            Width="36"
-                                                            Height="36"
-                                                            CornerRadius="8"
-                                                            Background="{x:Bind LogoBackground}">
-                                                        <Grid>
-                                                            <TextBlock Text="{x:Bind Initial}"
-                                                                       FontSize="13"
-                                                                       FontWeight="Medium"
-                                                                       Foreground="{x:Bind LogoForeground}"
-                                                                       HorizontalAlignment="Center"
-                                                                       VerticalAlignment="Center"
-                                                                       Visibility="{x:Bind LogoTextVisibility}" />
-                                                            <FontIcon Glyph="&#xE724;"
-                                                                      FontSize="13"
-                                                                      Foreground="{x:Bind LogoForeground}"
-                                                                      Visibility="{x:Bind TelegramIconVisibility}" />
-                                                        </Grid>
-                                                    </Border>
-                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                        <TextBlock Text="{x:Bind GroupName}"
-                                                                   FontSize="13"
-                                                                   FontWeight="SemiBold"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{x:Bind ProcessCountText, Mode=OneWay}"
-                                                                   FontSize="12"
-                                                                   Foreground="{ThemeResource HomeMutedBrush}" />
-                                                    </StackPanel>
-                                                     <Button Grid.Column="2"
-                                                            AutomationProperties.Name="添加进程"
-                                                            Tag="{x:Bind}"
-                                                            Style="{StaticResource HomeIconButtonStyle}"
-                                                            Click="AddExeToGroup_Click"
-                                                            ToolTipService.ToolTip="编辑">
-                                                        <FontIcon Glyph="&#xE70F;" FontSize="12" />
-                                                    </Button>
-                                                     <Button Grid.Column="3"
-                                                            AutomationProperties.Name="移除应用"
-                                                            Tag="{x:Bind}"
-                                                            Style="{StaticResource HomeIconButtonStyle}"
-                                                            Click="RemoveGroup_Click"
-                                                            ToolTipService.ToolTip="删除">
-                                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
-                                                    </Button>
-                                                </Grid>
-                                                <Border Grid.Row="1"
-                                                        Padding="0,8,0,0"
-                                                        BorderBrush="{ThemeResource HomeLineBrush}"
-                                                        BorderThickness="0,1,0,0">
-                                                     <TextBlock Text="{x:Bind DisplayText, Mode=OneWay}"
-                                                               FontSize="12"
-                                                               LineHeight="18"
-                                                               Foreground="{ThemeResource HomeMutedBrush}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               TextWrapping="Wrap"
-                                                               MaxLines="2"
-                                                               ToolTipService.ToolTip="{x:Bind DisplayText, Mode=OneWay}" />
-                                                </Border>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-
-                        </StackPanel>
-                    </ScrollViewer>
                 </Grid>
             </Border>
         </Grid>
 
-        <Border x:Name="ConfigurationLockOverlay"
-                Grid.Row="1"
-                Grid.RowSpan="2"
-                Canvas.ZIndex="20"
-                Background="#01FFFFFF"
-                Visibility="Collapsed" />
         </Grid>
 
         <ContentDialog x:Name="AdvancedProxyDialog"
@@ -958,14 +611,15 @@
                        SecondaryButtonText="恢复默认"
                        CloseButtonText="取消"
                        DefaultButton="Primary"
+                       IsSecondaryButtonEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                        PrimaryButtonClick="AdvancedProxyDialog_PrimaryButtonClick"
                        SecondaryButtonClick="AdvancedProxyDialog_SecondaryButtonClick">
             <ContentDialog.Title>
-                <TextBlock Text="高级代理设置"
+                <TextBlock Text="分流设置"
                            FontSize="17"
                            FontWeight="SemiBold" />
             </ContentDialog.Title>
-            <ScrollViewer MaxHeight="380"
+            <ScrollViewer MaxHeight="440"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="AdvancedProxyDialogContent"
@@ -976,12 +630,30 @@
                     <InfoBar IsOpen="True"
                              IsClosable="False"
                              Severity="Informational"
-                             Message="停止代理后可修改；保存后在下次启动时生效。" />
+                             Message="流量选项需停止分流后修改，保存后在下次启动分流时生效。" />
 
                     <InfoBar x:Name="AdvancedProxyErrorBar"
                              IsOpen="False"
                              IsClosable="False"
                              Severity="Error" />
+
+                    <Grid MinHeight="58" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="NPP 启动时自动开启分流" FontWeight="SemiBold" />
+                            <TextBlock Text="使用已保存的代理入口与进程规则。"
+                                       FontSize="12" Foreground="{ThemeResource HomeMutedBrush}" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="RoutingAutoStartToggle" Grid.Column="1"
+                                      AutomationProperties.Name="NPP 启动时自动开启分流"
+                                      OnContent="开" OffContent="关" />
+                    </Grid>
+
+                    <StackPanel Spacing="10"
+                                IsHitTestVisible="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}">
 
                     <Grid MinHeight="44" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
@@ -996,6 +668,7 @@
                                        TextWrapping="Wrap" />
                         </StackPanel>
                         <ToggleSwitch x:Name="AdvancedBypassLanToggle"
+                                      IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                                       Grid.Column="1"
                                       OnContent="开"
                                       OffContent="关" />
@@ -1016,6 +689,7 @@
                                        TextWrapping="Wrap" />
                         </StackPanel>
                         <ToggleSwitch x:Name="AdvancedUdpToggle"
+                                      IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                                       Grid.Column="1"
                                       OnContent="开"
                                       OffContent="关"
@@ -1029,6 +703,7 @@
                             <TextBlock Text="DNS 服务器"
                                        FontWeight="SemiBold" />
                             <TextBox x:Name="AdvancedDnsHostTextBox"
+                                     IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                                      AutomationProperties.Name="DNS 服务器"
                                      PlaceholderText="1.1.1.1:53"
                                      Style="{StaticResource HomeFieldStyle}"
@@ -1049,16 +724,18 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
                             <TextBlock Text="代理全部子进程" FontWeight="SemiBold" />
-                            <TextBlock Text="同时代理所选程序启动的所有层级子进程。"
+                            <TextBlock Text="同时代理所选程序启动的所有层级子进程，包括 git、Python、下载工具等，代理范围可能超出预期。"
                                        FontSize="12"
                                        Foreground="{ThemeResource HomeMutedBrush}"
                                        TextWrapping="Wrap" />
                         </StackPanel>
                         <ToggleSwitch x:Name="AdvancedChildProcessToggle"
+                                      IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                                       Grid.Column="1"
                                       OnContent="开"
                                       OffContent="关" />
                     </Grid>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
         </ContentDialog>

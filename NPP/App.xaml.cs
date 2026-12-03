@@ -102,6 +102,7 @@ public partial class App : Application
         services.AddSingleton<VelopackUpdateService>();
         services.AddSingleton<StartupRegistrationService>();
         services.AddSingleton<MainViewModel>();
+        services.AddSingleton<IAppDiscoveryService, AppDiscoveryService>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<LogViewModel>();
         services.AddSingleton<INavigationService, NavigationService>();

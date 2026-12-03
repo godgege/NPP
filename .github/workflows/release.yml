@@ -46,6 +46,7 @@ jobs:
         run: .\Tests\BuildChecks\Run.ps1
 
       - name: Build NPP and Velopack packages
+        id: build
         shell: pwsh
         env:
           VPK_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -55,7 +56,6 @@ jobs:
             Version = $env:RELEASE_VERSION
             PlatformToolset = 'v143'
             Channel = $env:RELEASE_CHANNEL
-            SkipPortableSync = $true
           }
           $normalizedVersion = $env:RELEASE_VERSION -replace '^[vV]', ''
           if ($normalizedVersion -ne '1.0.0') {
@@ -82,12 +82,13 @@ jobs:
         shell: pwsh
         env:
           VPK_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPP_BUILD_DIRECTORY: ${{ steps.build.outputs.output-path }}
         run: |
           $version = $env:RELEASE_VERSION -replace '^[vV]', ''
           $arguments = @(
             'tool', 'run', 'vpk', '--', 'upload', 'github',
             '--repoUrl', "https://github.com/$env:GITHUB_REPOSITORY",
-            '--outputDir', "dist\$version",
+            '--outputDir', $env:NPP_BUILD_DIRECTORY,
             '--channel', $env:RELEASE_CHANNEL,
             '--publish', 'true',
             '--merge', 'true',

@@ -5,28 +5,87 @@
     NavigationCacheMode="Required"
     Loaded="Page_Loaded"
     Unloaded="Page_Unloaded">
-
-    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid Background="{ThemeResource HomePageBackgroundBrush}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <InfoBar x:Name="VersionBanner" Margin="12,8" IsOpen="True" IsClosable="False" Title="v2rayN">
-            <InfoBar.ActionButton>
-                <Button x:Name="UpdateActionButton" Content="检查更新" Click="UpdateActionButton_Click" />
-            </InfoBar.ActionButton>
-        </InfoBar>
-
-        <Grid x:Name="ClientSlot" Grid.Row="1" LayoutUpdated="ClientSlot_LayoutUpdated">
-            <StackPanel x:Name="StatusPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        MaxWidth="600" Margin="32" Spacing="16">
-                <ProgressRing x:Name="StartupProgress" Width="32" Height="32" Visibility="Collapsed" />
-                <TextBlock x:Name="ClientStatus" FontSize="16"
-                           TextWrapping="Wrap" TextAlignment="Center" />
-                <Button x:Name="StartClientButton" Content="启动代理线路" HorizontalAlignment="Center"
-                        Visibility="Collapsed" Click="StartClientButton_Click" />
+        <Grid Margin="22,14,22,12">
+            <StackPanel VerticalAlignment="Center" Spacing="2">
+                <TextBlock Text="代理节点" FontSize="18" FontWeight="SemiBold"
+                           Foreground="{ThemeResource HomeTextBrush}" />
+                <TextBlock Text="按需启动代理客户端" FontSize="12" Foreground="{ThemeResource HomeMutedBrush}" />
             </StackPanel>
+            <Button HorizontalAlignment="Right" VerticalAlignment="Center"
+                    AutomationProperties.Name="节点设置" Click="NodeSettings_Click"
+                    Style="{StaticResource HomeSecondaryActionButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    <TextBlock Text="节点设置" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
         </Grid>
+
+        <TabView x:Name="ClientTabs" Grid.Row="1" Margin="22,0,22,0" Height="40"
+                 IsAddTabButtonVisible="False" CanDragTabs="False" CanReorderTabs="False"
+                 TabWidthMode="SizeToContent" AutomationProperties.Name="节点客户端">
+            <TabView.Resources>
+                <!-- The content frame already draws the divider below the tabs. -->
+                <SolidColorBrush x:Key="TabViewBorderBrush" Color="Transparent" />
+                <StaticResource x:Key="TabViewSelectedItemBorderBrush" ResourceKey="HomeLineBrush" />
+            </TabView.Resources>
+            <TabViewItem x:Name="V2rayNTab" Header="v2rayN" IsClosable="False" />
+        </TabView>
+
+        <Border Grid.Row="2" Margin="22,0,22,18" CornerRadius="10" BorderThickness="1"
+                BorderBrush="{ThemeResource HomeLineBrush}" Background="{ThemeResource HomeSurfaceBrush}">
+                <Grid x:Name="ClientSlot" LayoutUpdated="ClientSlot_LayoutUpdated">
+                    <StackPanel x:Name="StatusPanel" MaxWidth="560" Margin="24"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                        <Border x:Name="ClientPlaceholderIcon" Width="48" Height="48" CornerRadius="12"
+                                Background="{ThemeResource HomeAccentSoftBrush}" HorizontalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A5;" FontSize="24" Foreground="{ThemeResource HomeAccentBrush}" />
+                        </Border>
+                        <ProgressRing x:Name="StartupProgress" Width="32" Height="32" Visibility="Collapsed" />
+                        <TextBlock x:Name="ClientStatus" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="{ThemeResource HomeTextBrush}" />
+                        <TextBlock x:Name="ClientDescription" FontSize="12" MaxWidth="420" TextWrapping="Wrap"
+                                   TextAlignment="Center" Foreground="{ThemeResource HomeMutedBrush}" />
+                        <ProgressBar x:Name="DownloadProgress" Width="320" Minimum="0" Maximum="100"
+                                     Visibility="Collapsed" AutomationProperties.Name="v2rayN 下载进度" />
+                        <Button x:Name="StartClientButton" Content="启动 v2rayN" HorizontalAlignment="Center"
+                                Style="{StaticResource HomePrimaryActionButtonStyle}" Height="36" MinHeight="36"
+                                Click="StartClientButton_Click" />
+                        <Button x:Name="CancelDownloadButton" Content="取消下载" HorizontalAlignment="Center"
+                                Style="{StaticResource HomeSecondaryActionButtonStyle}" Height="36" MinHeight="36"
+                                Visibility="Collapsed" Click="CancelDownloadButton_Click" />
+                    </StackPanel>
+                </Grid>
+        </Border>
+
+        <ContentDialog x:Name="NodeSettingsDialog" Title="v2rayN 设置"
+                       PrimaryButtonText="保存" CloseButtonText="取消" DefaultButton="Primary"
+                       PrimaryButtonClick="NodeSettingsDialog_PrimaryButtonClick">
+            <StackPanel Width="420" Spacing="16">
+                <InfoBar x:Name="NodeSettingsErrorBar" IsOpen="False" IsClosable="False" Severity="Error" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="4">
+                        <TextBlock Text="随 NPP 自动启动 v2rayN" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="默认关闭；开启后自动启动已下载的客户端。" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource HomeMutedBrush}" />
+                    </StackPanel>
+                    <ToggleSwitch x:Name="NodeAutoStartToggle" Grid.Column="1" OnContent="开" OffContent="关"
+                                  AutomationProperties.Name="随 NPP 自动启动 v2rayN" />
+                </Grid>
+                <TextBlock Text="首次启动需要点击“启动 v2rayN”。客户端内点击“退出”后可再次启动，已下载文件、节点和订阅会保留。"
+                           FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource HomeMutedBrush}" />
+            </StackPanel>
+        </ContentDialog>
     </Grid>
 </Page>

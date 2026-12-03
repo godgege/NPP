@@ -22,19 +22,23 @@ async Task Reject<T>(Func<Task> action, string message) where T : Exception
     throw new InvalidOperationException(message);
 }
 
-var numberedVersion = ApplicationVersion.Parse("1.1.10+build.123");
+var numberedVersion = ApplicationVersion.Parse("1.1.10+123");
 Check(numberedVersion.Version == "1.1.10" && numberedVersion.BuildNumber == "123" &&
       numberedVersion.Format() == "1.1.10（Build 123）",
     "build identity is visible without changing the release version");
-var retryVersion = ApplicationVersion.Parse("1.2.0-rc.1+vendor.build.456.2");
+var retryVersion = ApplicationVersion.Parse("1.2.0-rc.1+456.2");
 Check(retryVersion.Version == "1.2.0-rc.1" && retryVersion.BuildNumber == "456.2",
-    "CI retries and existing metadata preserve the release identity");
+    "build retries preserve the release identity");
+Check(ApplicationVersion.Parse("1.1.10+build.123") == numberedVersion &&
+      ApplicationVersion.Parse("1.2.0-rc.1+vendor.build.456.2") == retryVersion,
+    "legacy build metadata still displays its build number");
 Check(numberedVersion.Format("1.2.0") == "1.2.0（Build 123）",
     "installed package version and application build identity are displayed together");
 Check(ApplicationVersion.Parse("1.1.10").Format() == "1.1.10" &&
       ApplicationVersion.Parse("1.1.10+abcdef").BuildNumber is null &&
+      ApplicationVersion.Parse("1.1.10+123.abcdef").BuildNumber is null &&
       ApplicationVersion.Parse("1.1.10-build.7").BuildNumber is null,
-    "direct VS builds and unrelated metadata do not invent a build number");
+    "versions without build metadata display the release version alone");
 Check(ApplicationVersion.FromAssembly(null).Version == "未知",
     "missing assembly metadata has a safe display fallback");
 
@@ -76,6 +80,41 @@ Check(!File.Exists(importedNodes), "the one-time import does not resurrect inten
 
 var state = new ApplicationState(application, Path.Combine(application, "NPP.exe"), data);
 var store = new SettingsStore(state);
+var closePreferences = new AppSettings();
+Check(closePreferences.ExitWhenClosed && closePreferences.ShouldExitOnClose(RoutingState.Stopped),
+    "closing an idle routing window exits by default");
+Check(new[] { RoutingState.Starting, RoutingState.Running, RoutingState.Stopping }
+    .All(value => !closePreferences.ShouldExitOnClose(value)),
+    "idle-close preference does not interrupt routing or a transition by default");
+closePreferences.ExitWhenClosed = false;
+Check(Enum.GetValues<RoutingState>().All(value => !closePreferences.ShouldExitOnClose(value)),
+    "disabling close-to-exit minimizes to tray in every routing state");
+var closeState = new ApplicationState(application, state.ExecutablePath, Path.Combine(root, "close-preferences"))
+{
+    Settings = new AppSettings { ExitWhenClosed = false }
+};
+var closeStore = new SettingsStore(closeState);
+await closeStore.SaveOrThrowAsync();
+await closeStore.LoadAsync();
+Check(!closeState.Settings.ExitWhenClosed && !closeState.Settings.ShouldExitOnClose(RoutingState.Stopped),
+    "the single close preference survives saving and loading when disabled");
+File.WriteAllText(closeStore.FileFullName,
+    """{"schemaVersion":1,"exitWhenClosed":false,"exitWhenRoutingStopped":true}""");
+await closeStore.LoadAsync();
+await closeStore.SaveOrThrowAsync();
+using (var mergedCloseJson = JsonDocument.Parse(File.ReadAllText(closeStore.FileFullName)))
+    Check(closeState.Settings.ExitWhenClosed && closeState.Settings.ShouldExitOnClose(RoutingState.Stopped) &&
+          !closeState.Settings.ShouldExitOnClose(RoutingState.Running) &&
+          !mergedCloseJson.RootElement.TryGetProperty("exitWhenRoutingStopped", out _),
+        "legacy two-switch settings merge into the enabled single preference and drop the retired flag");
+closeState.Settings.ExitWhenClosed = false;
+await closeStore.SaveOrThrowAsync();
+await closeStore.LoadAsync();
+Check(!closeState.Settings.ExitWhenClosed, "the merged preference can subsequently be disabled without being re-enabled by migration");
+File.WriteAllText(closeStore.FileFullName, """{"schemaVersion":1}""");
+await closeStore.LoadAsync();
+Check(closeState.Settings.ExitWhenClosed, "profiles without a close preference receive the enabled default");
+Check(!new AppSettings().Nodes.AutoStart, "node clients do not start automatically in a new profile");
 await store.LoadAsync();
 Check(!state.Settings.RunAtStartup && !state.Settings.Routing.AutoStart && !state.Settings.Nodes.AutoStart && state.Settings.ExitWhenClosed,
     "startup choices survive the settings schema upgrade");
@@ -100,6 +139,25 @@ await store.SaveOrThrowAsync();
 var reloaded = new ApplicationState(application, state.ExecutablePath, data);
 await new SettingsStore(reloaded).LoadAsync();
 Check(reloaded.Settings.Routing.ProxyPort == "19090", "subsequent loads use the new model directly");
+var featureState = new ApplicationState(application, state.ExecutablePath, Path.Combine(root, "node-feature"));
+var featureStore = new SettingsStore(featureState);
+Directory.CreateDirectory(Path.GetDirectoryName(featureStore.FileFullName)!);
+File.WriteAllText(featureStore.FileFullName,
+    """{"schemaVersion":1,"nodes":{"enabled":false,"autoStart":true},"routing":{"autoStart":false}}""");
+await featureStore.LoadAsync();
+await featureStore.SaveOrThrowAsync();
+using (var featureJson = JsonDocument.Parse(File.ReadAllText(featureStore.FileFullName)))
+    Check(!featureState.Settings.Nodes.AutoStart && !featureState.Settings.Routing.AutoStart &&
+          !featureJson.RootElement.GetProperty("nodes").TryGetProperty("enabled", out _),
+        "legacy node auto-start defaults are not treated as an explicit startup opt-in");
+featureState.Settings.Nodes.AutoStart = true;
+await featureStore.SaveOrThrowAsync();
+await featureStore.LoadAsync();
+using (var optedInJson = JsonDocument.Parse(File.ReadAllText(featureStore.FileFullName)))
+    Check(featureState.Settings.Nodes.AutoStart &&
+          optedInJson.RootElement.GetProperty("nodes").GetProperty("startWithNpp").GetBoolean() &&
+          !optedInJson.RootElement.GetProperty("nodes").TryGetProperty("autoStart", out _),
+        "an explicit start-with-NPP preference is persisted independently of the retired default");
 File.WriteAllText(store.FileFullName, "invalid json");
 await store.LoadAsync();
 using (JsonDocument.Parse(File.ReadAllText(store.FileFullName + ".bak"))) { }
@@ -130,6 +188,18 @@ using (var lockedFile = new FileStream(lockedStore.FileFullName, FileMode.Open, 
 var invalidLanguage = new AppSettings { Language = "not/a-language" };
 invalidLanguage.Normalize();
 Check(invalidLanguage.Language == "System", "invalid imported language tags cannot prevent application startup");
+var oldLocalhostOverride = new AppSettings();
+oldLocalhostOverride.Routing.ProxyHost = "192.0.2.25";
+oldLocalhostOverride.Routing.UseLocalhost = true;
+oldLocalhostOverride.Normalize();
+Check(oldLocalhostOverride.Routing.ProxyHost == "127.0.0.1" && !oldLocalhostOverride.Routing.UseLocalhost,
+    "legacy localhost override migrates to its effective address without retaining the address lock");
+oldLocalhostOverride.Routing.ProxyHost = "192.0.2.25";
+oldLocalhostOverride.Normalize();
+using (var migratedAddress = JsonDocument.Parse(JsonSerializer.Serialize(oldLocalhostOverride, new JsonSerializerOptions(JsonSerializerDefaults.Web))))
+    Check(oldLocalhostOverride.Routing.ProxyHost == "192.0.2.25" &&
+          !migratedAddress.RootElement.GetProperty("routing").TryGetProperty("useLocalhost", out _),
+        "custom addresses remain editable after migration and the retired override is no longer saved");
 var snapshotState = new ApplicationState(application, state.ExecutablePath, Path.Combine(root, "persisted-snapshot"));
 snapshotState.Settings.RunAtStartup = false;
 snapshotState.Settings.Routing.ApplicationDirectories = Enumerable.Range(0, 2000).Select(index => new string('a', 100) + index).ToList();

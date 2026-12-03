@@ -10,22 +10,23 @@
     <RootNamespace>NPP.Nodes</RootNamespace>
     <Product>NPP</Product>
     <Company>NPP</Company>
-    <Version>1.1.14</Version>
     <IsPackable>false</IsPackable>
     <DefaultItemExcludes>$(DefaultItemExcludes);V2rayN\client\**;V2rayN\.v2rayN-*\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>NPP.Interaction.Checks</_Parameter1>
+    </AssemblyAttribute>
     <PackageReference Include="Serilog" Version="2.12.0" />
-    <Content Include="V2rayN\client\**\*"
-             Exclude="V2rayN\client\gui*\**\*"
-             Link="clients\v2rayN\%(RecursiveDir)%(Filename)%(Extension)"
+    <Content Include="V2rayN\v2rayN.package.json"
+             Link="clients\v2rayN\package.json"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="V2rayN\v2rayN.LICENSE"
+             Link="clients\v2rayN\LICENSE"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <Target Name="CheckBundledClient" BeforeTargets="PrepareForBuild">
-    <Error Condition="!Exists('$(MSBuildProjectDirectory)\V2rayN\client\package.json')"
-           Text="v2rayN resources are missing. Run .\NPP.Nodes\V2rayN\prepare.ps1 (or pass -ArchivePath with the official portable ZIP) before building NPP." />
-  </Target>
 </Project>

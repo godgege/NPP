@@ -38,6 +38,7 @@ public sealed class SettingsStore(ApplicationState state)
                         throw new NotSupportedException("此设置文件的版本不受当前 NPP 支持。");
                     candidate = imported ? SettingsUpgrade.Import(root)
                         : JsonSerializer.Deserialize<AppSettings>(content, JsonOptions) ?? throw new JsonException("Settings are empty.");
+                    SettingsUpgrade.MergeLegacyClosePreferences(root, candidate);
                     candidate.Normalize();
                 }
                 catch (Exception exception) when (exception is JsonException or IOException)

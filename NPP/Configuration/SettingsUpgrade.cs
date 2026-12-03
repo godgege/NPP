@@ -13,19 +13,25 @@ internal static class SettingsUpgrade
         return false;
     }
 
+    internal static void MergeLegacyClosePreferences(JsonElement root, AppSettings settings)
+    {
+        if (TryProperty(root, "exitWhenRoutingStopped", out var stopped) &&
+            stopped.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            settings.ExitWhenClosed = Boolean(root, "exitWhenClosed", false) || stopped.GetBoolean();
+    }
+
     internal static AppSettings Import(JsonElement root)
     {
         var settings = new AppSettings
         {
             RunAtStartup = Boolean(root, "RunAtStartup", true),
             MinimizeWhenStarted = Boolean(root, "MinimizeWhenStarted", false),
-            ExitWhenClosed = Boolean(root, "ExitWhenClosed", false),
+            ExitWhenClosed = Boolean(root, "ExitWhenClosed", true),
             CheckUpdateWhenOpened = Boolean(root, "CheckUpdateWhenOpened", true),
             CheckBetaUpdate = Boolean(root, "CheckBetaUpdate", false),
             Language = Text(root, "Language", "System")
         };
         settings.Routing.AutoStart = Boolean(root, "StartWhenOpened", true);
-        settings.Nodes.AutoStart = Boolean(root, "StartEmbeddedClientWhenOpened", true);
         settings.Routing.ProxyHost = Text(root, "LiteProxyHost", "127.0.0.1");
         settings.Routing.ProxyPort = Text(root, "LiteProxyPort", "10808");
         settings.Routing.UseLocalhost = Boolean(root, "UseLocalhostOverride", true);

@@ -9,12 +9,11 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.Windows.Storage.Pickers;
 using NPP.Models;
 using NPP.Services;
 using NPP.Routing;
 using NPP.Configuration;
-using Windows.Storage.Pickers;
-using WinRT.Interop;
 
 namespace NPP.ViewModels;
 
@@ -22,11 +21,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
 {
     private const string AppSourcePrefix = "app|";
     private const string DirectorySourcePrefix = "directory|";
+    private const string FileSourcePrefix = "file|";
     private readonly ApplicationState _appState;
     private readonly RoutingManager _routingManager;
     private readonly SettingsStore _settingsStore;
+    private readonly IAppDiscoveryService _appDiscovery;
     private const string Socks5Protocol = "SOCKS5";
     private List<InstalledApp> _allApps = new();
+    private Dictionary<string, ApplicationListItem> _applicationRows = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource _applicationPreviewCancellation = new();
     private CancellationTokenSource? _saveCts;
     private readonly object _operationSync = new();
     private readonly object _initializationSync = new();
@@ -38,10 +41,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _shellInitialized;
     private bool _isInitializing;
     private bool _homeInitializationSucceeded;
-    private bool _hasScannedDirectory;
-    private bool _directoryScanFailed;
-    private CancellationTokenSource? _directoryScanCts;
     private CancellationTokenSource? _applicationScanCts;
+    private CancellationTokenSource? _appRefreshCts;
+
+    [ObservableProperty]
+    private bool _isRefreshingApps;
 
     [ObservableProperty]
     private bool _isHomeLoading = true;
@@ -58,24 +62,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _searchText = string.Empty;
 
-    [ObservableProperty]
-    private bool _useLocalhostOverride;
-
-    [ObservableProperty]
-    private bool _useDirectorySource;
-
-    [ObservableProperty]
-    private string _directoryPath = string.Empty;
-
-    [ObservableProperty]
-    private bool _scanSubdirectories = true;
-
-    [ObservableProperty]
-    private bool _isDirectoryScanning;
-
     private bool _isApplicationScanning;
 
-    private string _applicationSelectionStatusText = "选择应用来源";
+    private string _applicationSelectionStatusText = string.Empty;
 
     public bool IsApplicationScanning
     {
@@ -92,8 +81,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string ApplicationSelectionStatusText
     {
         get => _applicationSelectionStatusText;
-        private set => SetProperty(ref _applicationSelectionStatusText, value);
+        private set
+        {
+            if (SetProperty(ref _applicationSelectionStatusText, value))
+                OnPropertyChanged(nameof(ApplicationSelectionStatusVisibility));
+        }
     }
+
+    public Visibility ApplicationSelectionStatusVisibility => string.IsNullOrEmpty(ApplicationSelectionStatusText)
+        ? Visibility.Collapsed
+        : Visibility.Visible;
 
     public string SelectedProxyProtocol { get; set; } = Socks5Protocol;
 
@@ -101,16 +98,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public RoutingState CurrentState => _routingManager.CurrentState;
 
+    public Visibility RunningRuleLockVisibility => CurrentState == RoutingState.Running
+        ? Visibility.Visible
+        : Visibility.Collapsed;
+
     public string StatusText => _routingManager.StatusText;
 
     public string RoutingButtonText => CurrentState switch
     {
-        RoutingState.Stopped => "已停止 · 启动",
-        RoutingState.Running => "运行中 · 停止",
+        RoutingState.Stopped => "启动分流",
+        RoutingState.Running => "停止分流",
         RoutingState.Starting => "启动中…",
         RoutingState.Stopping => "停止中…",
         _ => "状态未知"
     };
+
+    public string RoutingButtonGlyph => CurrentState == RoutingState.Running ? "\uE71A" : "\uE768";
 
     public Brush RoutingStatusBrush => new SolidColorBrush(CurrentState switch
     {
@@ -133,76 +136,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                         _homeInitializationSucceeded &&
                                         !_isShuttingDown &&
                                         !IsApplicationScanning &&
+                                        !IsRefreshingApps &&
                                         CurrentState is RoutingState.Stopped;
+
+    public bool CanBrowseApplications => IsHomeLoaded && !_isShuttingDown;
+
+    public bool CanRefreshApps => CanBrowseApplications && !IsRefreshingApps && !IsApplicationScanning;
+
+    public string RefreshAppsButtonText => IsRefreshingApps ? "刷新中…" : "刷新";
 
     private bool CanCommitConfiguration => IsHomeLoaded &&
                                            _homeInitializationSucceeded &&
                                            !_isShuttingDown &&
                                            CurrentState is RoutingState.Stopped;
 
-    public bool IsHostEditable => CanEditConfiguration && !UseLocalhostOverride;
-
-    public bool UseAppListSource
-    {
-        get => !UseDirectorySource;
-        set
-        {
-            if (value)
-                UseDirectorySource = false;
-        }
-    }
-
-    public bool UseDirectorySearchSource
-    {
-        get => UseDirectorySource;
-        set
-        {
-            if (value)
-                UseDirectorySource = true;
-        }
-    }
-
-    public Visibility AppListSourceVisibility => UseDirectorySource ? Visibility.Collapsed : Visibility.Visible;
-
-    public Visibility DirectorySourceVisibility => UseDirectorySource ? Visibility.Visible : Visibility.Collapsed;
-
-    public bool CanScanDirectory => CanEditConfiguration &&
-                                    !IsDirectoryScanning &&
-                                    !string.IsNullOrWhiteSpace(DirectoryPath);
-
-    public string DirectoryScanButtonText => IsDirectoryScanning ? "扫描中" : "扫描";
-
-    public Visibility DirectoryEmptyStateVisibility => DirectoryProcesses.Count == 0
-        ? Visibility.Visible
-        : Visibility.Collapsed;
-
-    public Visibility DirectoryProcessListVisibility => DirectoryProcesses.Count > 0
-        ? Visibility.Visible
-        : Visibility.Collapsed;
-
-    public string DirectoryEmptyTitle => _directoryScanFailed
-        ? "目录扫描失败"
-        : _hasScannedDirectory
-            ? "当前目录没有可执行程序"
-            : string.IsNullOrWhiteSpace(DirectoryPath)
-                ? "选择目录后开始扫描"
-                : "点击扫描查找可执行程序";
-
-    public string DirectoryEmptyDescription => _directoryScanFailed
-        ? "无法读取此目录，请检查路径或访问权限"
-        : _hasScannedDirectory
-            ? "可以更换目录，或调整扫描范围后重试"
-            : "扫描到的可执行程序会显示在这里，勾选后加入代理规则";
-
-    public ObservableCollection<InstalledApp> FilteredApps { get; } = new();
-
-    public BulkObservableCollection<ProcessEntry> DirectoryProcesses { get; } = new();
+    public BulkObservableCollection<ApplicationListItem> FilteredApps { get; } = new();
 
     public ObservableCollection<ProcessGroup> ProcessGroups { get; } = new();
 
-    public string SelectedAppsTitle => $"当前已选择 {ProcessGroups.Count} 个应用";
+    public string SelectedAppsTitle => $"已勾选 {ProcessGroups.Count} 个应用";
+    public Visibility ClearApplicationSelectionVisibility => ProcessGroups.Count == 0
+        ? Visibility.Collapsed
+        : Visibility.Visible;
 
-    public string AppsSearchPlaceholder => $"搜索 {_allApps.Count} 个应用";
+    public Visibility ApplicationListEmptyVisibility => FilteredApps.Count == 0
+        ? Visibility.Visible
+        : Visibility.Collapsed;
 
     public bool CanStartStop => IsHomeLoaded &&
                                 _homeInitializationSucceeded &&
@@ -210,11 +169,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                 !IsApplicationScanning &&
                                 _routingManager.CanStartStop;
 
-    public MainViewModel(ApplicationState appState, RoutingManager routingManager, SettingsStore settingsStore)
+    public event EventHandler<string>? RoutingStartFailed;
+    public event EventHandler<string>? RoutingStopFailed;
+
+    public MainViewModel(ApplicationState appState, RoutingManager routingManager, SettingsStore settingsStore,
+        IAppDiscoveryService appDiscovery)
     {
         _appState = appState;
         _routingManager = routingManager;
         _settingsStore = settingsStore;
+        _appDiscovery = appDiscovery;
         _routingManager.PropertyChanged += RoutingManager_PropertyChanged;
     }
 
@@ -229,7 +193,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             config.EnableUdp,
             config.IncludeChildProcesses,
             config.BypassLan,
-            dnsHost);
+            dnsHost,
+            _appState.Settings.Routing.AutoStart);
     }
 
     public static AdvancedProxySettings GetDefaultAdvancedProxySettings()
@@ -239,18 +204,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
             defaults.EnableUdp,
             defaults.IncludeChildProcesses,
             defaults.BypassLan,
-            defaults.DnsServer);
+            defaults.DnsServer,
+            new RoutingPreferences().AutoStart);
     }
 
     public async Task SaveAdvancedProxySettingsAsync(AdvancedProxySettings settings)
     {
-        if (!CanCommitConfiguration)
-            throw new InvalidOperationException("代理运行或页面加载期间不能修改高级设置。");
+        if (!CanBrowseApplications)
+            throw new InvalidOperationException("页面加载或退出期间不能修改分流设置。");
 
         if (!TryNormalizeDnsEndpoint(settings.DnsHost, out var normalizedDnsHost))
             throw new ArgumentException("DNS 服务器格式无效，请输入 IP:端口，例如 1.1.1.1:53。IPv6 请使用 [地址]:端口。");
 
         var config = _appState.Settings.Routing.Advanced;
+        if (!CanCommitConfiguration && (settings.EnableUdp != config.EnableUdp ||
+            settings.IncludeChildProcesses != config.IncludeChildProcesses ||
+            settings.BypassLan != config.BypassLan || normalizedDnsHost != config.DnsServer))
+            throw new InvalidOperationException("请先停止分流，再修改流量选项。");
+
+        var previousAutoStart = _appState.Settings.Routing.AutoStart;
         var previousUdp = config.EnableUdp;
         var previousParent = config.IncludeChildProcesses;
         var previousBypassLan = config.BypassLan;
@@ -260,6 +232,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         config.IncludeChildProcesses = settings.IncludeChildProcesses;
         config.BypassLan = settings.BypassLan;
         config.DnsServer = normalizedDnsHost;
+        _appState.Settings.Routing.AutoStart = settings.AutoStart;
 
         try
         {
@@ -277,6 +250,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             config.IncludeChildProcesses = previousParent;
             config.BypassLan = previousBypassLan;
             config.DnsServer = previousDnsHost;
+            _appState.Settings.Routing.AutoStart = previousAutoStart;
             throw;
         }
     }
@@ -321,20 +295,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         var settings = _appState.Settings;
         SelectedProxyProtocol = Socks5Protocol;
-        UseLocalhostOverride = settings.Routing.UseLocalhost;
-        ProxyHost = UseLocalhostOverride
-            ? "127.0.0.1"
-            : string.IsNullOrWhiteSpace(settings.Routing.ProxyHost) ? "127.0.0.1" : settings.Routing.ProxyHost.Trim();
+        ProxyHost = string.IsNullOrWhiteSpace(settings.Routing.ProxyHost) ? "127.0.0.1" : settings.Routing.ProxyHost.Trim();
         ProxyPort = string.IsNullOrWhiteSpace(settings.Routing.ProxyPort) ? "10808" : settings.Routing.ProxyPort.Trim();
 
         _allApps = [];
+        _applicationRows.Clear();
         FilteredApps.Clear();
-        _hasScannedDirectory = false;
-        _directoryScanFailed = false;
-        DirectoryProcesses.Clear();
         ProcessGroups.Clear();
         _explicitlyRemovedSourceKeys.Clear();
-        NotifyDirectoryResultsChanged();
     }
 
     public Task InitializeAsync()
@@ -349,34 +317,35 @@ public partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var snapshot = CaptureInitializationSnapshot();
-            var apps = await AppDiscoveryService.DiscoverInstalledAppsAsync();
+            var apps = await _appDiscovery.DiscoverInstalledAppsAsync();
             var result = await Task.Run(() => BuildInitializationResult(apps, snapshot));
 
             _allApps = result.Apps;
             FilteredApps.Clear();
-            DirectoryProcesses.Clear();
             ProcessGroups.Clear();
             foreach (var group in result.ProcessGroups)
                 ProcessGroups.Add(group);
 
+            ApplyRelocatedApplications(result.Relocations);
             ApplyFilter();
             _homeInitializationSucceeded = true;
             HomeLoadError = string.Empty;
-            OnPropertyChanged(nameof(SelectedAppsTitle));
-            OnPropertyChanged(nameof(AppsSearchPlaceholder));
-            NotifyDirectoryResultsChanged();
+            var identities = _appState.Settings.Routing.SelectedApplicationIdentities;
+            if (result.Relocations.Count > 0 || _allApps.Any(app => app.IsSelected && app.IdentityKeys.Count > 0 &&
+                    (!identities.TryGetValue(NormalizePath(app.InstallPath), out var saved) ||
+                     !app.IdentityKeys.IsSubsetOf(saved))))
+                await SaveSelectionAsync();
         }
         catch (Exception e)
         {
             Serilog.Log.Error(e, "Failed to initialize the home page");
             _homeInitializationSucceeded = false;
             _allApps = [];
+            _applicationRows.Clear();
             FilteredApps.Clear();
             ProcessGroups.Clear();
             HomeLoadError = "应用列表加载失败，请检查系统权限后重试";
             _routingManager.StatusText = HomeLoadError;
-            OnPropertyChanged(nameof(SelectedAppsTitle));
-            OnPropertyChanged(nameof(AppsSearchPlaceholder));
         }
         finally
         {
@@ -389,13 +358,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var settings = _appState.Settings;
         var savedPaths = new HashSet<string>(
-            settings.Routing.ApplicationDirectories ?? [],
+            settings.Routing.ApplicationDirectories.Select(NormalizePath),
             StringComparer.OrdinalIgnoreCase);
-        var savedGroups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (sourceKey, processPaths) in settings.Routing.ProcessGroups ?? [])
-            savedGroups[sourceKey] = [.. processPaths];
-
-        return new HomeInitializationSnapshot(savedPaths, savedGroups);
+        var manualTargets = new Dictionary<string, List<string>?>(settings.Routing.ManualApplicationTargets,
+            StringComparer.OrdinalIgnoreCase);
+        var identities = settings.Routing.SelectedApplicationIdentities.ToDictionary(pair => pair.Key,
+            pair => pair.Value.ToList(), StringComparer.OrdinalIgnoreCase);
+        return new HomeInitializationSnapshot(savedPaths, CopySavedGroups(settings.Routing.ProcessGroups),
+            manualTargets, identities);
     }
 
     private static HomeInitializationResult BuildInitializationResult(
@@ -405,13 +375,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var groups = new List<ProcessGroup>();
         foreach (var app in apps)
         {
-            if (!snapshot.SavedPaths.Contains(app.InstallPath))
+            if (!snapshot.SavedPaths.Contains(NormalizePath(app.InstallPath)))
                 continue;
 
             app.IsSelected = true;
             var sourceKey = CreateAppSourceKey(app.InstallPath);
             var group = new ProcessGroup { GroupName = app.Name, SourceKey = sourceKey };
-            var persistedPaths = FindSavedPaths(snapshot.SavedGroups, sourceKey);
+            var persistedPaths = snapshot.SavedGroups.GetValueOrDefault(sourceKey);
             if (persistedPaths != null)
             {
                 RestorePathsInto(persistedPaths, group);
@@ -427,23 +397,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 app.IsSelected = false;
         }
 
-        foreach (var (sourceKey, processPaths) in snapshot.SavedGroups)
+        foreach (var (sourceKey, fixedExecutables) in snapshot.ManualTargets)
         {
-            if (!sourceKey.StartsWith(DirectorySourcePrefix, StringComparison.OrdinalIgnoreCase))
+            if (!snapshot.SavedGroups.TryGetValue(sourceKey, out var processPaths))
                 continue;
 
-            var directory = sourceKey[DirectorySourcePrefix.Length..];
+            var (kind, path) = GetTargetLocation(sourceKey);
             var group = new ProcessGroup
             {
-                GroupName = GetDirectoryGroupName(directory),
+                GroupName = GetTargetName(path),
                 SourceKey = sourceKey
             };
-            RestorePathsInto(processPaths, group);
+            IEnumerable<string> exactPaths = kind == ApplicationTargetKind.Executable ? [path] : fixedExecutables ?? processPaths;
+            RestorePathsInto(exactPaths, group);
             if (group.Processes.Count > 0)
                 groups.Add(group);
         }
 
-        return new HomeInitializationResult(apps, groups);
+        return new HomeInitializationResult(apps, groups, FindRelocatedApplications(apps, snapshot));
     }
 
     private static void RestoreDiscoveredPathsInto(string installPath, ProcessGroup group)
@@ -462,7 +433,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _routingManager.PropertyChanged -= RoutingManager_PropertyChanged;
         RequestCancellation(_applicationScanCts);
-        RequestCancellation(_directoryScanCts);
+        RequestCancellation(_applicationPreviewCancellation);
+        _applicationPreviewCancellation.Dispose();
         RequestCancellation(_saveCts);
     }
 
@@ -495,15 +467,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         _isShuttingDown = true;
+        RequestCancellation(_appRefreshCts);
         RequestCancellation(_applicationScanCts);
-        RequestCancellation(_directoryScanCts);
+        RequestCancellation(_applicationPreviewCancellation);
         RequestCancellation(_saveCts);
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
-        OnPropertyChanged(nameof(IsHostEditable));
-        OnPropertyChanged(nameof(CanScanDirectory));
         StartStopCommand.NotifyCanExecuteChanged();
-        ScanDirectoryCommand.NotifyCanExecuteChanged();
+        NotifyBrowsingStateChanged();
     }
 
     public void ResumeAfterFailedShutdown()
@@ -512,12 +483,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         _isShuttingDown = false;
+        _applicationPreviewCancellation.Dispose();
+        _applicationPreviewCancellation = new();
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
-        OnPropertyChanged(nameof(IsHostEditable));
-        OnPropertyChanged(nameof(CanScanDirectory));
         StartStopCommand.NotifyCanExecuteChanged();
-        ScanDirectoryCommand.NotifyCanExecuteChanged();
+        NotifyBrowsingStateChanged();
     }
 
     // The operation is captured on the UI context and is only awaited asynchronously
@@ -538,11 +509,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanRetryHomeLoad));
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
-        OnPropertyChanged(nameof(IsHostEditable));
-        OnPropertyChanged(nameof(CanScanDirectory));
         StartStopCommand.NotifyCanExecuteChanged();
-        ScanDirectoryCommand.NotifyCanExecuteChanged();
         RetryHomeLoadCommand.NotifyCanExecuteChanged();
+        NotifyBrowsingStateChanged();
     }
 
     partial void OnHomeLoadErrorChanged(string value)
@@ -550,21 +519,92 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HomeErrorVisibility));
     }
 
-    partial void OnIsDirectoryScanningChanged(bool value)
+    partial void OnIsRefreshingAppsChanged(bool value)
     {
-        OnPropertyChanged(nameof(CanScanDirectory));
-        OnPropertyChanged(nameof(DirectoryScanButtonText));
-        ScanDirectoryCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(RefreshAppsButtonText));
+        OnPropertyChanged(nameof(CanEditConfiguration));
+        NotifyBrowsingStateChanged();
+    }
+
+    private void NotifyBrowsingStateChanged()
+    {
+        OnPropertyChanged(nameof(CanBrowseApplications));
+        OnPropertyChanged(nameof(CanRefreshApps));
+        RefreshAppsCommand.NotifyCanExecuteChanged();
+        AddApplicationFileCommand.NotifyCanExecuteChanged();
+        AddApplicationFolderCommand.NotifyCanExecuteChanged();
+        AddExeToGroupCommand.NotifyCanExecuteChanged();
+        UpdateRuleEditState();
+    }
+
+    private void UpdateRuleEditState()
+    {
+        var editable = CanEditConfiguration;
+        foreach (var row in _applicationRows.Values)
+            row.IsEditable = editable;
+        foreach (var group in ProcessGroups)
+            group.IsEditable = editable;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRefreshApps))]
+    private Task RefreshAppsAsync() => TrackBackgroundOperationAsync(RefreshAppsCoreAsync());
+
+    private async Task RefreshAppsCoreAsync()
+    {
+        if (!CanRefreshApps)
+            return;
+
+        using var cancellation = new CancellationTokenSource();
+        _appRefreshCts = cancellation;
+        IsRefreshingApps = true;
+        ApplicationSelectionStatusText = "正在刷新应用列表…";
+        try
+        {
+            var apps = await _appDiscovery.DiscoverInstalledAppsAsync(cancellation.Token);
+            if (_isShuttingDown || cancellation.IsCancellationRequested)
+                return;
+
+            var snapshot = CaptureInitializationSnapshot();
+            List<RelocatedApplication> relocations = CanCommitConfiguration
+                ? await Task.Run(() => FindRelocatedApplications(apps, snapshot, cancellation.Token), cancellation.Token)
+                : [];
+            if (_isShuttingDown || cancellation.IsCancellationRequested)
+                return;
+
+            // Refresh discovery only. Keep the live rule groups and their edited
+            // process paths intact, including applications absent from this scan.
+            var selectedSources = ProcessGroups.Select(group => group.SourceKey)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var app in apps)
+                app.IsSelected = selectedSources.Contains(CreateAppSourceKey(app.InstallPath));
+            _allApps = apps;
+            if (CanCommitConfiguration && relocations.Count > 0)
+            {
+                ApplyRelocatedApplications(relocations);
+                await SaveSelectionAsync();
+            }
+            ApplyFilter();
+            ApplicationSelectionStatusText = $"应用列表已刷新 · {apps.Count} 个应用";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            Serilog.Log.Error(exception, "Failed to refresh installed applications");
+            ApplicationSelectionStatusText = "刷新失败，已保留原应用列表，请重试";
+        }
+        finally
+        {
+            _appRefreshCts = null;
+            IsRefreshingApps = false;
+        }
     }
 
     private void OnApplicationScanningStateChanged()
     {
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
-        OnPropertyChanged(nameof(IsHostEditable));
-        OnPropertyChanged(nameof(CanScanDirectory));
         StartStopCommand.NotifyCanExecuteChanged();
-        ScanDirectoryCommand.NotifyCanExecuteChanged();
+        NotifyBrowsingStateChanged();
     }
 
     partial void OnProxyHostChanged(string value)
@@ -581,57 +621,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void ClearSelection()
     {
+        if (!CanEditConfiguration)
+            return;
+
         RequestCancellation(_applicationScanCts);
         foreach (var app in _allApps)
             app.IsSelected = false;
-        foreach (var process in DirectoryProcesses)
-            process.IsSelected = false;
+        foreach (var row in _applicationRows.Values)
+            row.SelectionMessage = string.Empty;
 
         ProcessGroups.Clear();
         var settings = _appState.Settings;
         _explicitlyRemovedSourceKeys.UnionWith(settings.Routing.ProcessGroups.Keys);
         settings.Routing.ApplicationDirectories.Clear();
+        settings.Routing.SelectedApplicationIdentities.Clear();
         settings.Routing.ProcessGroups.Clear();
-        OnPropertyChanged(nameof(SelectedAppsTitle));
-        _ = SaveSelectionAsync();
+        ApplicationSelectionStatusText = "已清除勾选";
         ApplyFilter();
-    }
-
-    partial void OnUseLocalhostOverrideChanged(bool value)
-    {
-        if (value)
-        {
-            ProxyHost = "127.0.0.1";
-        }
-
-        OnPropertyChanged(nameof(IsHostEditable));
-        if (!_isInitializing)
-            _ = SaveSelectionWithDebounceAsync();
-    }
-
-    partial void OnUseDirectorySourceChanged(bool value)
-    {
-        OnPropertyChanged(nameof(UseAppListSource));
-        OnPropertyChanged(nameof(UseDirectorySearchSource));
-        OnPropertyChanged(nameof(AppListSourceVisibility));
-        OnPropertyChanged(nameof(DirectorySourceVisibility));
-    }
-
-    partial void OnDirectoryPathChanged(string value)
-    {
-        RequestCancellation(_directoryScanCts);
-        _hasScannedDirectory = false;
-        _directoryScanFailed = false;
-        DirectoryProcesses.Clear();
-        NotifyDirectoryResultsChanged();
-        OnPropertyChanged(nameof(CanScanDirectory));
-        ScanDirectoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnScanSubdirectoriesChanged(bool value)
-    {
-        if (_hasScannedDirectory && CanEditConfiguration && !string.IsNullOrWhiteSpace(DirectoryPath))
-            _ = ScanDirectoryAsync();
+        _ = TrackBackgroundOperationAsync(SaveSelectionAsync());
     }
 
     partial void OnSearchTextChanged(string value)
@@ -645,13 +652,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(CurrentState));
             OnPropertyChanged(nameof(RoutingButtonText));
+            OnPropertyChanged(nameof(RoutingButtonGlyph));
             OnPropertyChanged(nameof(RoutingStatusBrush));
+            OnPropertyChanged(nameof(RunningRuleLockVisibility));
             OnPropertyChanged(nameof(CanStartStop));
             OnPropertyChanged(nameof(CanEditConfiguration));
-            OnPropertyChanged(nameof(IsHostEditable));
-            OnPropertyChanged(nameof(CanScanDirectory));
             StartStopCommand.NotifyCanExecuteChanged();
-            ScanDirectoryCommand.NotifyCanExecuteChanged();
+            NotifyBrowsingStateChanged();
         }
         else if (e.PropertyName == nameof(RoutingManager.StatusText))
         {
@@ -670,56 +677,111 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void ApplyFilter()
     {
-        FilteredApps.Clear();
+        var groups = ProcessGroups.ToLookup(group => group.SourceKey, StringComparer.OrdinalIgnoreCase);
+        var rows = new Dictionary<string, ApplicationListItem>(StringComparer.OrdinalIgnoreCase);
+        var editable = CanEditConfiguration;
+
+        void AddRow(string sourceKey, string name, string path, ApplicationTargetKind kind,
+            InstalledApp? installedApp = null, IReadOnlyList<string>? fixedExecutables = null)
+        {
+            if (rows.ContainsKey(sourceKey))
+                return;
+
+            var row = _applicationRows.GetValueOrDefault(sourceKey);
+            if (row == null || !ReferenceEquals(row.InstalledApp, installedApp) ||
+                !ReferenceEquals(row.FixedExecutables, fixedExecutables))
+                row = new ApplicationListItem(sourceKey, name, path, kind, installedApp, fixedExecutables);
+
+            row.RuleGroup = groups[sourceKey].FirstOrDefault();
+            row.IsEditable = editable;
+            rows.Add(sourceKey, row);
+        }
+
+        foreach (var (sourceKey, fixedExecutables) in _appState.Settings.Routing.ManualApplicationTargets)
+        {
+            var (kind, path) = GetTargetLocation(sourceKey);
+            AddRow(sourceKey, GetTargetName(path), path, kind, fixedExecutables: fixedExecutables);
+        }
+
+        foreach (var app in _allApps)
+        {
+            var sourceKey = CreateAppSourceKey(app.InstallPath);
+            if (rows.ContainsKey(DirectorySourcePrefix + NormalizePath(app.InstallPath)) && !groups.Contains(sourceKey))
+                continue;
+            AddRow(sourceKey, app.Name, app.InstallPath, ApplicationTargetKind.InstalledApplication, app);
+        }
+
+        foreach (var group in ProcessGroups)
+        {
+            var (kind, path) = GetTargetLocation(group.SourceKey);
+            AddRow(group.SourceKey, group.GroupName, path, kind);
+        }
+
+        _applicationRows = rows;
+
         var query = SearchText.Trim();
-        var filtered = string.IsNullOrEmpty(query)
-            ? _allApps
-            : _allApps.Where(a => a.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
-
-        foreach (var app in filtered
-                     .OrderByDescending(a => a.IsSelected)
-                     .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase))
-            FilteredApps.Add(app);
+        var visible = rows.Values
+            .Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                          row.InstallPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(row => row.Kind == ApplicationTargetKind.Directory)
+            .ThenBy(row => row.Kind == ApplicationTargetKind.Executable)
+            .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(row => row.InstallPath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (!FilteredApps.SequenceEqual(visible))
+        {
+            FilteredApps.ReplaceAll(visible);
+            OnPropertyChanged(nameof(ApplicationListEmptyVisibility));
+        }
+        OnPropertyChanged(nameof(SelectedAppsTitle));
+        OnPropertyChanged(nameof(ClearApplicationSelectionVisibility));
     }
 
-    public async Task OnAppSelectionChangedAsync(InstalledApp app)
+    public async Task SetApplicationSelectedAsync(ApplicationListItem row, bool isSelected)
     {
-        if (!CanEditConfiguration)
-        {
-            // The row toggles its model before raising Click. Restore that state
-            // when configuration is locked so UI and persisted rules cannot diverge.
-            app.IsSelected = !app.IsSelected;
-            ApplicationSelectionStatusText = IsApplicationScanning
-                ? "请等待当前应用扫描完成"
-                : "请先停止代理，再修改应用规则";
-            _routingManager.StatusText = ApplicationSelectionStatusText;
-            ApplyFilter();
+        if (!CanEditConfiguration || !IsCurrentApplicationRow(row) || row.IsSelected == isSelected)
             return;
-        }
 
-        var sourceKey = CreateAppSourceKey(app.InstallPath);
-        if (app.IsSelected)
-        {
-            await TrackBackgroundOperationAsync(ScanSelectedApplicationAsync(app, sourceKey));
-            return;
-        }
+        if (isSelected)
+            await TrackBackgroundOperationAsync(ScanSelectedApplicationAsync(row));
+        else if (row.RuleGroup is { } group)
+            await TrackBackgroundOperationAsync(RemoveSelectedGroupAsync(group));
 
-        _explicitlyRemovedSourceKeys.Add(sourceKey);
-        var group = ProcessGroups.FirstOrDefault(candidate =>
-            candidate.SourceKey.Equals(sourceKey, StringComparison.OrdinalIgnoreCase));
-        if (group != null)
-        {
-            ProcessGroups.Remove(group);
-            OnPropertyChanged(nameof(SelectedAppsTitle));
-        }
-
-        ApplicationSelectionStatusText = $"已移除 {app.Name}";
-        _routingManager.StatusText = ApplicationSelectionStatusText;
-        await SaveSelectionAsync();
-        ApplyFilter();
+        await ShowApplicationDetailsAsync(row);
     }
 
-    private async Task ScanSelectedApplicationAsync(InstalledApp app, string sourceKey)
+    public Task ShowApplicationDetailsAsync(ApplicationListItem row)
+    {
+        if (!CanBrowseApplications || !IsCurrentApplicationRow(row) || !row.IsExpanded ||
+            row.IsSelected || row.HasPreview || row.IsLoadingPreview)
+            return Task.CompletedTask;
+
+        return TrackBackgroundOperationAsync(LoadApplicationDetailsAsync(row, _applicationPreviewCancellation.Token));
+    }
+
+    private bool IsCurrentApplicationRow(ApplicationListItem row) =>
+        ReferenceEquals(_applicationRows.GetValueOrDefault(row.SourceKey), row);
+
+    private static async Task LoadApplicationDetailsAsync(ApplicationListItem row, CancellationToken cancellationToken)
+    {
+        row.BeginPreview();
+        try
+        {
+            var (executables, message) = await ReadApplicationExecutablesAsync(row, cancellationToken);
+            row.CompletePreview(executables, message);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            row.CompletePreview(null, string.Empty);
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Error(exception, "Failed to preview executables in {ApplicationPath}", row.InstallPath);
+            row.CompletePreview(null, "无法读取可执行程序");
+        }
+    }
+
+    private async Task ScanSelectedApplicationAsync(ApplicationListItem row)
     {
         var previousCts = _applicationScanCts;
         var cts = new CancellationTokenSource();
@@ -728,66 +790,51 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RequestCancellation(_saveCts);
 
         IsApplicationScanning = true;
-        ApplicationSelectionStatusText = $"正在扫描 {app.Name}…";
-        _routingManager.StatusText = ApplicationSelectionStatusText;
+        ApplicationSelectionStatusText = string.Empty;
+        row.SelectionMessage = "正在读取可执行程序…";
 
         try
         {
-            var entries = await EnumerateProcessEntriesSnapshotAsync(
-                app.InstallPath,
-                recursive: true,
-                selectedPaths: null,
-                cts.Token);
-            if (!IsCurrentApplicationScan(cts))
-                return;
-
-            if (!app.IsSelected || !CanCommitConfiguration)
+            var (entries, message) = await ReadApplicationExecutablesAsync(row, cts.Token);
+            if (!IsCurrentApplicationScan(cts) || !IsCurrentApplicationRow(row) || !CanCommitConfiguration)
             {
-                RollBackApplicationSelection(app, sourceKey, $"已取消添加 {app.Name}");
-                await SaveSelectionAsync();
+                row.SelectionMessage = string.Empty;
                 return;
             }
 
-            var existingGroup = ProcessGroups.FirstOrDefault(candidate =>
-                candidate.SourceKey.Equals(sourceKey, StringComparison.OrdinalIgnoreCase));
-            if (existingGroup != null)
-                ProcessGroups.Remove(existingGroup);
+            row.SelectionMessage = message;
 
             if (entries.Count == 0)
             {
-                RollBackApplicationSelection(app, sourceKey, $"{app.Name} 的目录中没有可用的 exe");
-                await SaveSelectionAsync();
+                _routingManager.StatusText = message;
                 return;
             }
 
             var group = new ProcessGroup
             {
-                GroupName = app.Name,
-                SourceKey = sourceKey
+                GroupName = row.Name,
+                SourceKey = row.SourceKey
             };
             group.Processes.AddRange(entries);
             ProcessGroups.Add(group);
-            _explicitlyRemovedSourceKeys.Remove(sourceKey);
-            OnPropertyChanged(nameof(SelectedAppsTitle));
-            ApplicationSelectionStatusText = $"已添加 {app.Name} · {entries.Count} 个进程";
-            _routingManager.StatusText = ApplicationSelectionStatusText;
+            if (row.InstalledApp is { } app)
+                app.IsSelected = true;
+            _explicitlyRemovedSourceKeys.Remove(row.SourceKey);
+            _routingManager.StatusText = $"已勾选 {row.Name}";
+            ApplyFilter();
             await SaveSelectionAsync();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            if (IsCurrentApplicationScan(cts))
-            {
-                RollBackApplicationSelection(app, sourceKey, $"已取消添加 {app.Name}");
-                await SaveSelectionAsync();
-            }
+            row.SelectionMessage = string.Empty;
         }
         catch (Exception e)
         {
             if (IsCurrentApplicationScan(cts))
             {
-                Serilog.Log.Error(e, "Failed to scan application directory {ApplicationPath}", app.InstallPath);
-                RollBackApplicationSelection(app, sourceKey, $"扫描 {app.Name} 失败");
-                await SaveSelectionAsync();
+                Serilog.Log.Error(e, "Failed to scan application target {ApplicationPath}", row.InstallPath);
+                row.SelectionMessage = "无法读取可执行程序";
+                _routingManager.StatusText = row.SelectionMessage;
             }
         }
         finally
@@ -796,7 +843,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 _applicationScanCts = null;
                 IsApplicationScanning = false;
-                ApplyFilter();
             }
 
             cts.Dispose();
@@ -809,52 +855,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
                ReferenceEquals(cts, _applicationScanCts);
     }
 
-    private void RollBackApplicationSelection(InstalledApp app, string sourceKey, string status)
-    {
-        app.IsSelected = false;
-        _explicitlyRemovedSourceKeys.Add(sourceKey);
-        var existingGroup = ProcessGroups.FirstOrDefault(candidate =>
-            candidate.SourceKey.Equals(sourceKey, StringComparison.OrdinalIgnoreCase));
-        if (existingGroup != null)
-            ProcessGroups.Remove(existingGroup);
-
-        OnPropertyChanged(nameof(SelectedAppsTitle));
-        ApplicationSelectionStatusText = status;
-        _routingManager.StatusText = status;
-    }
-
-    public void OnDirectoryProcessSelectionChanged(ProcessEntry process)
-    {
-        if (!CanEditConfiguration)
-        {
-            _routingManager.StatusText = "请先停止代理，再修改进程规则";
-            return;
-        }
-
-        var sourceKey = CreateDirectorySourceKey(DirectoryPath);
-        if (process.IsSelected)
-        {
-            _explicitlyRemovedSourceKeys.Remove(sourceKey);
-            AddDirectoryProcess(process);
-        }
-        else
-        {
-            RemoveDirectoryProcess(process.FullPath);
-            if (ProcessGroups.All(group => !group.SourceKey.Equals(sourceKey, StringComparison.OrdinalIgnoreCase)))
-                _explicitlyRemovedSourceKeys.Add(sourceKey);
-        }
-
-        OnPropertyChanged(nameof(SelectedAppsTitle));
-        _ = SaveSelectionAsync();
-    }
-
     [RelayCommand(CanExecute = nameof(CanStartStop))]
     private async Task StartStopAsync()
     {
         if (CurrentState is RoutingState.Stopped)
-            await StartAsync();
+        {
+            if (!await StartAsync() && !_isShuttingDown)
+                RoutingStartFailed?.Invoke(this, StatusText);
+        }
         else if (CurrentState == RoutingState.Running)
-            await StopAsync();
+        {
+            if (!await StopAsync() && !_isShuttingDown)
+                RoutingStopFailed?.Invoke(this, StatusText);
+        }
     }
 
     private Task<bool> StartAsync()
@@ -882,11 +895,42 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return await _routingManager.StartAsync(ProxyHost, ProxyPort, processes);
     }
 
-    private Task StopAsync()
+    private Task<bool> StopAsync()
     {
-        var operation = _routingManager.StopAsync();
+        var operation = StopCoreAsync();
         SetActiveOperation(operation);
         return AwaitTrackedOperationAsync(operation);
+    }
+
+    private async Task<bool> StopCoreAsync()
+    {
+        var stopped = await _routingManager.StopAsync();
+        if (!stopped || !CanCommitConfiguration || IsRefreshingApps)
+            return stopped;
+
+        var apps = _allApps;
+        var snapshot = CaptureInitializationSnapshot();
+        IsRefreshingApps = true;
+        try
+        {
+            var relocations = await Task.Run(() => FindRelocatedApplications(apps, snapshot));
+            if (CanCommitConfiguration && ReferenceEquals(apps, _allApps) && relocations.Count > 0)
+            {
+                ApplyRelocatedApplications(relocations);
+                ApplyFilter();
+                await SaveSelectionAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Warning(exception, "Unable to restore selections for relocated applications");
+        }
+        finally
+        {
+            IsRefreshingApps = false;
+        }
+
+        return true;
     }
 
     private void SetActiveOperation(Task operation)
@@ -960,152 +1004,98 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return await StartAsync();
     }
 
-    [RelayCommand]
-    private async Task BrowseDirectoryAsync()
+    [RelayCommand(CanExecute = nameof(CanEditConfiguration))]
+    private async Task AddApplicationFolderAsync()
     {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
+        if (!CanEditConfiguration)
+            return;
 
-        var hwnd = WindowNative.GetWindowHandle(App.MainWindow);
-        InitializeWithWindow.Initialize(picker, hwnd);
-
+        var picker = new FolderPicker(App.MainWindow.AppWindow.Id);
         var folder = await picker.PickSingleFolderAsync();
-        if (folder == null)
+        if (folder != null)
+            await AddApplicationDirectoryAsync(folder.Path);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditConfiguration))]
+    private async Task AddApplicationFileAsync()
+    {
+        if (!CanEditConfiguration)
             return;
 
-        DirectoryPath = folder.Path;
+        var path = await PickExecutableAsync();
+        if (path != null)
+            await AddApplicationExecutableAsync(path);
     }
 
-    [RelayCommand(CanExecute = nameof(CanScanDirectory))]
-    private Task ScanDirectoryAsync()
+    public Task AddApplicationDirectoryAsync(string path) =>
+        TrackBackgroundOperationAsync(AddApplicationTargetAsync(path, ApplicationTargetKind.Directory));
+
+    public Task AddApplicationExecutableAsync(string path) =>
+        TrackBackgroundOperationAsync(AddApplicationTargetAsync(path, ApplicationTargetKind.Executable));
+
+    private async Task AddApplicationTargetAsync(string path, ApplicationTargetKind kind)
     {
-        return TrackBackgroundOperationAsync(ScanDirectoryCoreAsync());
-    }
-
-    private async Task ScanDirectoryCoreAsync()
-    {
-        var previousCts = _directoryScanCts;
-        var cts = new CancellationTokenSource();
-        _directoryScanCts = cts;
-        IsDirectoryScanning = true;
-        RequestCancellation(previousCts);
-
-        var selectedPaths = ProcessGroups
-            .SelectMany(g => g.Processes)
-            .Select(p => p.FullPath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        _hasScannedDirectory = true;
-        _directoryScanFailed = false;
-
-        try
-        {
-            if (!Directory.Exists(DirectoryPath))
-                throw new DirectoryNotFoundException($"目录不存在: {DirectoryPath}");
-
-            var scanPath = DirectoryPath;
-            var recursive = ScanSubdirectories;
-            _routingManager.StatusText = $"正在扫描: {scanPath}";
-            var entries = await EnumerateProcessEntriesSnapshotAsync(
-                scanPath,
-                recursive,
-                selectedPaths,
-                cts.Token);
-            if (!IsCurrentDirectoryScan(cts))
-                return;
-
-            DirectoryProcesses.ReplaceAll(entries);
-
-            _routingManager.StatusText = DirectoryProcesses.Count == 0
-                ? $"未找到可执行文件: {scanPath}"
-                : $"找到 {DirectoryProcesses.Count} 个可执行文件";
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception e) when (IsSkippableFileSystemException(e))
-        {
-            if (!IsCurrentDirectoryScan(cts))
-                return;
-
-            DirectoryProcesses.Clear();
-            _directoryScanFailed = true;
-            _routingManager.StatusText = $"目录扫描失败: {e.Message}";
-        }
-        finally
-        {
-            if (ReferenceEquals(cts, _directoryScanCts))
-            {
-                _directoryScanCts = null;
-                IsDirectoryScanning = false;
-                NotifyDirectoryResultsChanged();
-            }
-
-            cts.Dispose();
-        }
-    }
-
-    private bool IsCurrentDirectoryScan(CancellationTokenSource cts)
-    {
-        return !cts.IsCancellationRequested &&
-               ReferenceEquals(cts, _directoryScanCts);
-    }
-
-    private void NotifyDirectoryResultsChanged()
-    {
-        OnPropertyChanged(nameof(DirectoryEmptyStateVisibility));
-        OnPropertyChanged(nameof(DirectoryProcessListVisibility));
-        OnPropertyChanged(nameof(DirectoryEmptyTitle));
-        OnPropertyChanged(nameof(DirectoryEmptyDescription));
-    }
-
-    [RelayCommand]
-    private async Task AddToGroupAsync(ProcessGroup group)
-    {
-        var picker = new FolderPicker();
-        picker.FileTypeFilter.Add("*");
-
-        var hwnd = WindowNative.GetWindowHandle(App.MainWindow);
-        InitializeWithWindow.Initialize(picker, hwnd);
-
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder == null)
+        if (!CanEditConfiguration)
             return;
 
-        IReadOnlyList<ProcessEntry> entries;
-        try
+        var isDirectory = kind == ApplicationTargetKind.Directory;
+        if (!Path.IsPathFullyQualified(path) ||
+            (!isDirectory && !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase)))
         {
-            entries = await EnumerateProcessEntriesSnapshotAsync(
-                folder.Path,
-                recursive: true,
-                selectedPaths: null);
-        }
-        catch (Exception e) when (e is UnauthorizedAccessException or DirectoryNotFoundException or IOException)
-        {
-            _routingManager.StatusText = $"无法读取目录: {e.Message}";
+            ApplicationSelectionStatusText = isDirectory ? "请选择有效的文件夹" : "请选择 EXE 文件";
             return;
         }
 
-        group.Processes.AddRange(entries.Where(entry => group.Processes.All(process =>
-            !process.FullPath.Equals(entry.FullPath, StringComparison.OrdinalIgnoreCase))));
-        _explicitlyRemovedSourceKeys.Remove(group.SourceKey);
+        var normalizedPath = NormalizePath(path);
+        var sourceKey = (isDirectory ? DirectorySourcePrefix : FileSourcePrefix) + normalizedPath;
+        var exists = await Task.Run(() => isDirectory ? Directory.Exists(normalizedPath) : File.Exists(normalizedPath));
+        if (!CanEditConfiguration)
+            return;
+        if (!exists)
+        {
+            ApplicationSelectionStatusText = isDirectory ? "无法访问所选文件夹" : "找不到所选 EXE";
+            return;
+        }
+
+        var manualTargets = _appState.Settings.Routing.ManualApplicationTargets;
+        if ((isDirectory && _applicationRows.ContainsKey(CreateAppSourceKey(normalizedPath))) ||
+            !manualTargets.TryAdd(sourceKey, null))
+        {
+            ApplicationSelectionStatusText = $"{GetTargetName(normalizedPath)} 已在列表中";
+            return;
+        }
+
+        ApplicationSelectionStatusText = $"已添加 {GetTargetName(normalizedPath)}";
+        ApplyFilter();
         await SaveSelectionAsync();
     }
 
-    [RelayCommand]
+    public Task RemoveApplicationEntryAsync(ApplicationListItem row)
+    {
+        if (!CanEditConfiguration || !row.IsManualEntry || !IsCurrentApplicationRow(row))
+            return Task.CompletedTask;
+
+        _appState.Settings.Routing.ManualApplicationTargets.Remove(row.SourceKey);
+        _explicitlyRemovedSourceKeys.Add(row.SourceKey);
+        if (row.RuleGroup is { } group)
+            ProcessGroups.Remove(group);
+
+        ApplicationSelectionStatusText = $"已移除 {row.Name}";
+        ApplyFilter();
+        return TrackBackgroundOperationAsync(SaveSelectionAsync());
+    }
+
+    [RelayCommand(CanExecute = nameof(CanEditConfiguration))]
     private async Task AddExeToGroupAsync(ProcessGroup group)
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".exe");
-
-        var hwnd = WindowNative.GetWindowHandle(App.MainWindow);
-        InitializeWithWindow.Initialize(picker, hwnd);
-
-        var file = await picker.PickSingleFileAsync();
-        if (file == null)
+        if (!CanEditConfiguration || !group.SourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase) ||
+            !ProcessGroups.Contains(group))
             return;
 
-        var path = file.Path;
+        var path = await PickExecutableAsync();
+        if (path == null || !CanEditConfiguration || !ProcessGroups.Contains(group))
+            return;
+
         if (group.Processes.All(p => !p.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase)))
             group.Processes.Add(new ProcessEntry { FullPath = path });
 
@@ -1113,67 +1103,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
         await SaveSelectionAsync();
     }
 
-    [RelayCommand]
-    private void RemoveGroup(ProcessGroup group)
+    private static async Task<string?> PickExecutableAsync()
     {
+        var picker = new FileOpenPicker(App.MainWindow.AppWindow.Id);
+        picker.FileTypeFilter.Add(".exe");
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
+    }
+
+    private async Task RemoveSelectedGroupAsync(ProcessGroup group)
+    {
+        if (!ProcessGroups.Remove(group))
+            return;
+
         _explicitlyRemovedSourceKeys.Add(group.SourceKey);
-        ProcessGroups.Remove(group);
-        OnPropertyChanged(nameof(SelectedAppsTitle));
-        var app = group.SourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase)
-            ? _allApps.FirstOrDefault(candidate =>
-                CreateAppSourceKey(candidate.InstallPath).Equals(
-                    group.SourceKey,
-                    StringComparison.OrdinalIgnoreCase))
-            : null;
-        if (app != null)
-            app.IsSelected = false;
-
-        foreach (var process in DirectoryProcesses)
+        if (group.SourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase))
         {
-            if (group.Processes.Any(p => p.FullPath.Equals(process.FullPath, StringComparison.OrdinalIgnoreCase)))
-                process.IsSelected = false;
+            foreach (var app in _allApps.Where(app =>
+                         CreateAppSourceKey(app.InstallPath).Equals(group.SourceKey, StringComparison.OrdinalIgnoreCase)))
+                app.IsSelected = false;
         }
 
-        _ = SaveSelectionAsync();
+        _routingManager.StatusText = $"已取消勾选 {group.GroupName}";
+        ApplicationSelectionStatusText = string.Empty;
         ApplyFilter();
-    }
-
-    private void AddDirectoryProcess(ProcessEntry process)
-    {
-        var sourceKey = CreateDirectorySourceKey(DirectoryPath);
-        var groupName = GetDirectoryGroupName(DirectoryPath);
-        var group = ProcessGroups.FirstOrDefault(g => g.SourceKey.Equals(sourceKey, StringComparison.OrdinalIgnoreCase));
-        if (group == null)
-        {
-            group = new ProcessGroup { GroupName = groupName, SourceKey = sourceKey };
-            ProcessGroups.Add(group);
-        }
-
-        if (group.Processes.All(p => !p.FullPath.Equals(process.FullPath, StringComparison.OrdinalIgnoreCase)))
-            group.Processes.Add(new ProcessEntry { FullPath = process.FullPath });
-    }
-
-    private void RemoveDirectoryProcess(string fullPath)
-    {
-        foreach (var group in ProcessGroups.ToArray())
-        {
-            var existing = group.Processes.FirstOrDefault(p => p.FullPath.Equals(fullPath, StringComparison.OrdinalIgnoreCase));
-            if (existing == null)
-                continue;
-
-            group.Processes.Remove(existing);
-            if (group.Processes.Count == 0)
-                ProcessGroups.Remove(group);
-
-            break;
-        }
-    }
-
-    private static string GetDirectoryGroupName(string path)
-    {
-        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var name = Path.GetFileName(trimmed);
-        return string.IsNullOrWhiteSpace(name) ? "目录查找" : $"目录: {name}";
+        await SaveSelectionAsync();
     }
 
     private static IEnumerable<string> EnumerateExesSafe(
@@ -1275,23 +1229,33 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var settings = _appState.Settings;
         settings.Routing.ProxyHost = ProxyHost;
         settings.Routing.ProxyPort = ProxyPort;
-        settings.Routing.UseLocalhost = UseLocalhostOverride;
 
         // Discovery can be partial when a registry hive, package directory, or
         // drive is temporarily unavailable. Only replace paths for applications
         // that were actually discovered; keep unresolved saved rules intact.
         var discoveredPaths = _allApps
-            .Select(app => app.InstallPath)
+            .Select(app => NormalizePath(app.InstallPath))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         settings.Routing.ApplicationDirectories = settings.Routing.ApplicationDirectories
-            .Where(path => !discoveredPaths.Contains(path))
+            .Where(path => !discoveredPaths.Contains(NormalizePath(path)) &&
+                           !_explicitlyRemovedSourceKeys.Contains(CreateAppSourceKey(path)))
             .Concat(_allApps.Where(app => app.IsSelected).Select(app => app.InstallPath))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var persistedGroups = new Dictionary<string, List<string>>(
-            settings.Routing.ProcessGroups,
-            StringComparer.OrdinalIgnoreCase);
+        var selectedDirectories = settings.Routing.ApplicationDirectories.Select(NormalizePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var identities = settings.Routing.SelectedApplicationIdentities;
+        foreach (var oldPath in identities.Keys.Where(path => !selectedDirectories.Contains(path)).ToArray())
+            identities.Remove(oldPath);
+        foreach (var app in _allApps.Where(app => app.IsSelected && app.IdentityKeys.Count > 0))
+        {
+            var appPath = NormalizePath(app.InstallPath);
+            var saved = identities.GetValueOrDefault(appPath) ?? [];
+            identities[appPath] = saved.Concat(app.IdentityKeys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        var persistedGroups = CopySavedGroups(settings.Routing.ProcessGroups);
         foreach (var sourceKey in _explicitlyRemovedSourceKeys)
             persistedGroups.Remove(sourceKey);
 
@@ -1369,30 +1333,36 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static Task<List<ProcessEntry>> EnumerateProcessEntriesSnapshotAsync(
-        string root,
-        bool recursive,
-        IReadOnlySet<string>? selectedPaths,
-        CancellationToken cancellationToken = default)
+    private static Task<(List<ProcessEntry> Executables, string Message)> ReadApplicationExecutablesAsync(
+        ApplicationListItem row, CancellationToken cancellationToken)
     {
-        return Task.Run(() =>
+        return Task.Run<(List<ProcessEntry>, string)>(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var path in EnumerateExesSafe(root, recursive, cancellationToken))
+
+            if (row.Kind == ApplicationTargetKind.Executable)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                paths.Add(path);
+                return File.Exists(row.InstallPath)
+                    ? ([new ProcessEntry { FullPath = row.InstallPath }], string.Empty)
+                    : ([], "找不到此 EXE");
             }
 
-            return paths
-                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-                .Select(path => new ProcessEntry
+            if (row.FixedExecutables == null && !Directory.Exists(row.InstallPath))
+                return ([], "无法访问此文件夹");
+
+            IEnumerable<string> paths = row.FixedExecutables != null
+                ? row.FixedExecutables.Where(path =>
                 {
-                    FullPath = path,
-                    IsSelected = selectedPaths?.Contains(path) ?? true
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return File.Exists(path);
                 })
+                : EnumerateExesSafe(row.InstallPath, recursive: true, cancellationToken);
+            var entries = paths.Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .Select(path => new ProcessEntry { FullPath = path })
                 .ToList();
+            return (entries, entries.Count == 0 ? "未找到可执行程序" : string.Empty);
         }, cancellationToken);
     }
 
@@ -1408,14 +1378,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private static string CreateAppSourceKey(string installPath) => AppSourcePrefix + NormalizePath(installPath);
 
-    private static string CreateDirectorySourceKey(string directoryPath) => DirectorySourcePrefix + NormalizePath(directoryPath);
-
     private static string NormalizePath(string path)
     {
         try
         {
-            return Path.GetFullPath(path.Trim())
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
         }
         catch
         {
@@ -1423,9 +1390,46 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static List<string>? FindSavedPaths(Dictionary<string, List<string>> groups, string sourceKey)
+    private static (ApplicationTargetKind Kind, string Path) GetTargetLocation(string sourceKey)
     {
-        return groups.FirstOrDefault(pair => pair.Key.Equals(sourceKey, StringComparison.OrdinalIgnoreCase)).Value;
+        if (sourceKey.StartsWith(DirectorySourcePrefix, StringComparison.OrdinalIgnoreCase))
+            return (ApplicationTargetKind.Directory, sourceKey[DirectorySourcePrefix.Length..]);
+        if (sourceKey.StartsWith(FileSourcePrefix, StringComparison.OrdinalIgnoreCase))
+            return (ApplicationTargetKind.Executable, sourceKey[FileSourcePrefix.Length..]);
+        return (ApplicationTargetKind.InstalledApplication,
+            sourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase)
+                ? sourceKey[AppSourcePrefix.Length..] : sourceKey);
+    }
+
+    private static string GetTargetName(string path)
+    {
+        var name = Path.GetFileName(path);
+        return string.IsNullOrWhiteSpace(name) ? path : name;
+    }
+
+    private static Dictionary<string, List<string>> CopySavedGroups(Dictionary<string, List<string>> groups)
+    {
+        var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (sourceKey, paths) in groups)
+        {
+            var (kind, path) = GetTargetLocation(sourceKey);
+            // Older source keys could drop the separator on a drive root.
+            if (kind != ApplicationTargetKind.Executable && path.Length == 2 && path[1] == ':')
+                path += Path.DirectorySeparatorChar;
+            var key = kind switch
+            {
+                ApplicationTargetKind.Directory => DirectorySourcePrefix + NormalizePath(path),
+                ApplicationTargetKind.Executable => FileSourcePrefix + NormalizePath(path),
+                _ when sourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase) => CreateAppSourceKey(path),
+                _ => sourceKey
+            };
+            if (result.TryGetValue(key, out var existing))
+                existing.AddRange(paths.Where(path => !existing.Contains(path, StringComparer.OrdinalIgnoreCase)));
+            else
+                result.Add(key, [.. paths]);
+        }
+
+        return result;
     }
 
     private static void RestorePathsInto(IEnumerable<string> paths, ProcessGroup group)
@@ -1441,15 +1445,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private sealed record HomeInitializationSnapshot(
         HashSet<string> SavedPaths,
-        Dictionary<string, List<string>> SavedGroups);
+        Dictionary<string, List<string>> SavedGroups,
+        Dictionary<string, List<string>?> ManualTargets,
+        Dictionary<string, List<string>> ApplicationIdentities);
 
     private sealed record HomeInitializationResult(
         List<InstalledApp> Apps,
-        List<ProcessGroup> ProcessGroups);
+        List<ProcessGroup> ProcessGroups,
+        List<RelocatedApplication> Relocations);
 
     public sealed record AdvancedProxySettings(
         bool EnableUdp,
         bool IncludeChildProcesses,
         bool BypassLan,
-        string DnsHost);
+        string DnsHost,
+        bool AutoStart);
 }

@@ -48,6 +48,9 @@ public partial class ProcessGroup : ObservableObject
     [ObservableProperty]
     private string _displayText = "";
 
+    [ObservableProperty]
+    private bool _isEditable = true;
+
     public ProcessGroup()
     {
         Processes.CollectionChanged += OnProcessesChanged;

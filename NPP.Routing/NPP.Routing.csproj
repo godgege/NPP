@@ -10,7 +10,6 @@
     <AssemblyTitle>NPP.Routing</AssemblyTitle>
     <Product>NPP</Product>
     <Company>NPP</Company>
-    <Version>1.1.14</Version>
     <RootNamespace>NPP.Routing</RootNamespace>
     <IsPackable>false</IsPackable>
     <DefaultItemExcludes>$(DefaultItemExcludes);Native\**</DefaultItemExcludes>

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System.ComponentModel;
@@ -12,7 +13,6 @@ namespace NPP.Views;
 
 public sealed partial class MainPage : Page, INotifyPropertyChanged
 {
-    private bool? _appliedConfigurationEnabled;
     private bool _isPageActive;
     private bool _shouldLoadHomeContent;
 
@@ -37,10 +37,12 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         _isPageActive = true;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+        ViewModel.RoutingStartFailed -= ViewModel_RoutingStartFailed;
+        ViewModel.RoutingStartFailed += ViewModel_RoutingStartFailed;
+        ViewModel.RoutingStopFailed -= ViewModel_RoutingStopFailed;
+        ViewModel.RoutingStopFailed += ViewModel_RoutingStopFailed;
         Connectivity.SetHomeEndpoint(ViewModel.ProxyHost, ViewModel.ProxyPort);
         TryMaterializeHomeContent();
-        if (ViewModel.IsHomeLoaded)
-            DispatcherQueue.TryEnqueue(UpdateConfigurationEditState);
         IsTabStop = true;
         Focus(FocusState.Programmatic);
         IsTabStop = false;
@@ -50,17 +52,30 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
     {
         _isPageActive = false;
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+        ViewModel.RoutingStartFailed -= ViewModel_RoutingStartFailed;
+        ViewModel.RoutingStopFailed -= ViewModel_RoutingStopFailed;
+    }
+
+    private void ViewModel_RoutingStartFailed(object? sender, string message)
+        => ShowRoutingFailure("无法启动分流", message);
+
+    private void ViewModel_RoutingStopFailed(object? sender, string message)
+        => ShowRoutingFailure("无法停止分流", message);
+
+    private void ShowRoutingFailure(string title, string message)
+    {
+        if (!_isPageActive)
+            return;
+
+        RoutingFeedbackTitle.Text = title;
+        RoutingStartFeedbackText.Text = message;
+        FlyoutBase.ShowAttachedFlyout(RoutingStartStopButton);
     }
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(MainViewModel.ProxyHost) or nameof(MainViewModel.ProxyPort))
             Connectivity.SetHomeEndpoint(ViewModel.ProxyHost, ViewModel.ProxyPort);
-        if (e.PropertyName is nameof(MainViewModel.CurrentState) or
-            nameof(MainViewModel.CanEditConfiguration) or
-            nameof(MainViewModel.IsHomeLoaded))
-            DispatcherQueue.TryEnqueue(UpdateConfigurationEditState);
-
         if (e.PropertyName == nameof(MainViewModel.IsHomeLoaded))
             TryMaterializeHomeContent();
     }
@@ -74,53 +89,42 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShouldLoadHomeContent)));
     }
 
-    private void UpdateConfigurationEditState()
+    private async void AppCheckBox_Click(object sender, RoutedEventArgs e)
     {
-        if (!ViewModel.IsHomeLoaded ||
-            AppSelectionCard == null ||
-            ProxyRulesCard == null)
+        if (sender is not CheckBox { Tag: ApplicationListItem row } checkBox)
             return;
 
-        var enabled = ViewModel.CanEditConfiguration;
-        if (_appliedConfigurationEnabled == enabled)
-            return;
-
-        _appliedConfigurationEnabled = enabled;
-        AppSelectionCard.IsHitTestVisible = enabled;
-        ProxyRulesCard.IsHitTestVisible = enabled;
-        SetControlsEnabled(AppSelectionCard, enabled);
-        SetControlsEnabled(ProxyRulesCard, enabled);
-        if (enabled)
-            ScanDirectoryButton.IsEnabled = ViewModel.CanScanDirectory;
-        ConfigurationLockOverlay.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private static void SetControlsEnabled(DependencyObject root, bool enabled)
-    {
-        var childCount = VisualTreeHelper.GetChildrenCount(root);
-        for (var index = 0; index < childCount; index++)
+        try
         {
-            var child = VisualTreeHelper.GetChild(root, index);
-            if (child is Control control)
-                control.IsEnabled = enabled;
-
-            SetControlsEnabled(child, enabled);
+            await ViewModel.SetApplicationSelectedAsync(row, checkBox.IsChecked == true);
+        }
+        finally
+        {
+            if (ReferenceEquals(checkBox.Tag, row))
+                checkBox.IsChecked = row.IsSelected;
         }
     }
 
-    private async void AppCheckBox_Click(object sender, RoutedEventArgs e)
+    private async void ApplicationDetails_Expanding(Expander sender, ExpanderExpandingEventArgs args)
     {
-        if (sender is CheckBox { Tag: InstalledApp app })
-            await ViewModel.OnAppSelectionChangedAsync(app);
+        if (sender.DataContext is ApplicationListItem row)
+        {
+            row.IsExpanded = true;
+            await ViewModel.ShowApplicationDetailsAsync(row);
+        }
     }
 
-    private async void AppRow_Click(object sender, RoutedEventArgs e)
+    private void ApplicationListHeader_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (sender is not Button { Tag: InstalledApp app })
+        if (e.NewSize.Width == e.PreviousSize.Width)
             return;
 
-        app.IsSelected = !app.IsSelected;
-        await ViewModel.OnAppSelectionChangedAsync(app);
+        bool wrapControls = e.NewSize.Width < 700;
+        Grid.SetColumnSpan(ApplicationListHeaderTitle, wrapControls ? 2 : 1);
+        Grid.SetRow(ApplicationListHeaderControls, wrapControls ? 1 : 0);
+        Grid.SetColumn(ApplicationListHeaderControls, wrapControls ? 0 : 1);
+        Grid.SetColumnSpan(ApplicationListHeaderControls, wrapControls ? 2 : 1);
+        ApplicationListHeaderControls.Margin = wrapControls ? new Thickness(0, 8, 0, 0) : new Thickness();
     }
 
     private void ClearSelection_Click(object sender, RoutedEventArgs e)
@@ -130,7 +134,7 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
 
     private async void AdvancedSettings_Click(object sender, RoutedEventArgs e)
     {
-        if (!ViewModel.CanEditConfiguration)
+        if (!ViewModel.CanBrowseApplications)
             return;
 
         ApplyAdvancedProxySettings(ViewModel.GetAdvancedProxySettings());
@@ -143,12 +147,15 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         }
         catch (Exception exception)
         {
-            App.MainWindow.ShowNotification($"高级设置无法打开：{exception.GetBaseException().Message}", isInfo: false);
+            App.MainWindow.ShowNotification($"分流设置无法打开：{exception.GetBaseException().Message}", isInfo: false);
         }
     }
 
-    private void CheckConnectivity_Click(object sender, RoutedEventArgs e) =>
-        _ = Connectivity.CheckHomeAsync(ViewModel.ProxyHost, ViewModel.ProxyPort);
+    private void CheckConnectivity_Click(object sender, RoutedEventArgs e)
+    {
+        if (Connectivity.Home.CanCheck)
+            _ = Connectivity.CheckHomeAsync(ViewModel.ProxyHost, ViewModel.ProxyPort);
+    }
 
     private async void AdvancedProxyDialog_PrimaryButtonClick(
         ContentDialog sender,
@@ -161,7 +168,8 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
                 AdvancedUdpToggle.IsOn,
                 AdvancedChildProcessToggle.IsOn,
                 AdvancedBypassLanToggle.IsOn,
-                AdvancedDnsHostTextBox.Text);
+                AdvancedDnsHostTextBox.Text,
+                RoutingAutoStartToggle.IsOn);
 
             await ViewModel.SaveAdvancedProxySettingsAsync(settings);
         }
@@ -188,6 +196,7 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
 
     private void ApplyAdvancedProxySettings(MainViewModel.AdvancedProxySettings settings)
     {
+        RoutingAutoStartToggle.IsOn = settings.AutoStart;
         AdvancedUdpToggle.IsOn = settings.EnableUdp;
         AdvancedChildProcessToggle.IsOn = settings.IncludeChildProcesses;
         AdvancedBypassLanToggle.IsOn = settings.BypassLan;
@@ -245,28 +254,16 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
             : Visibility.Collapsed;
     }
 
-    private void DirectoryProcessCheckBox_Click(object sender, RoutedEventArgs e)
+    private async void RemoveApplicationEntry_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is CheckBox { Tag: ProcessEntry process })
-            ViewModel.OnDirectoryProcessSelectionChanged(process);
-    }
-
-    private void AddToGroup_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: ProcessGroup group })
-            ViewModel.AddToGroupCommand.Execute(group);
+        if (sender is Button { Tag: ApplicationListItem row })
+            await ViewModel.RemoveApplicationEntryAsync(row);
     }
 
     private void AddExeToGroup_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ProcessGroup group })
             ViewModel.AddExeToGroupCommand.Execute(group);
-    }
-
-    private void RemoveGroup_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: ProcessGroup group })
-            ViewModel.RemoveGroupCommand.Execute(group);
     }
 }
 

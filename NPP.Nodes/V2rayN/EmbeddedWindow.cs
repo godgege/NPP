@@ -27,14 +27,9 @@ internal sealed class EmbeddedWindow : IDisposable
         if (_host != 0)
             return;
         _host = CreateWindowEx(0x00010000, "Static", "NPP v2rayN host",
-            Child | 0x06000000, 0, 0, 0, 0, owner, 0, 0, 0);
+            Child | 0x06000000, _bounds.X, _bounds.Y, _bounds.Width, _bounds.Height, owner, 0, 0, 0);
         if (_host == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建 v2rayN 窗口容器。");
-        if (GetClientRect(owner, out var client))
-        {
-            var tabHeight = (int)Math.Round(48 * GetDpiForWindow(owner) / 96d);
-            SetBounds(0, tabHeight, client.Right, client.Bottom - tabHeight);
-        }
     }
 
     public void Attach(nint window)
@@ -61,9 +56,11 @@ internal sealed class EmbeddedWindow : IDisposable
     public void SetBounds(int x, int y, int width, int height)
     {
         var bounds = (x, y, Math.Max(1, width), Math.Max(1, height));
-        if (_host == 0 || bounds == _bounds)
+        if (bounds == _bounds)
             return;
         _bounds = bounds;
+        if (_host == 0)
+            return;
         SetWindowPos(_host, 0, _bounds.X, _bounds.Y, _bounds.Width, _bounds.Height, 0x0010);
         ResizeChild();
     }
@@ -78,6 +75,7 @@ internal sealed class EmbeddedWindow : IDisposable
     {
         if (_host == 0)
             return;
+        visible = visible && _bounds.Width > 0 && _bounds.Height > 0;
         if (visible && IsAttached)
         {
             if (IsIconic(_child))
@@ -85,7 +83,16 @@ internal sealed class EmbeddedWindow : IDisposable
             ShowWindow(_child, 4);
             ResizeChild();
         }
-        ShowWindow(_host, visible ? 4 : 0);
+        if (visible)
+        {
+            // XAML can raise its own HWND when the placeholder disappears.
+            // Restore our sibling layer even when the cached bounds did not change.
+            SetWindowPos(_host, 0, 0, 0, 0, 0, 0x0053);
+        }
+        else
+        {
+            ShowWindow(_host, 0);
+        }
         if (!visible)
         {
             EnumerateDialogs(window =>
@@ -195,8 +202,6 @@ internal sealed class EmbeddedWindow : IDisposable
     [DllImport("user32.dll")] private static extern int GetWindowTextLength(nint window);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
-    [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out Rect rect);
-    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")] private static extern nint SendMessageTimeout(nint window, uint message, nuint wParam, nint lParam, uint flags, uint timeout, out nuint result);
 }
 

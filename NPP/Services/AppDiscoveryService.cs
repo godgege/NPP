@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Microsoft.Win32;
@@ -8,9 +9,14 @@ using Windows.Management.Deployment;
 
 namespace NPP.Services;
 
-public static class AppDiscoveryService
+public interface IAppDiscoveryService
 {
-    public static Task<List<InstalledApp>> DiscoverInstalledAppsAsync(CancellationToken cancellationToken = default)
+    Task<List<InstalledApp>> DiscoverInstalledAppsAsync(CancellationToken cancellationToken = default);
+}
+
+public sealed class AppDiscoveryService : IAppDiscoveryService
+{
+    public Task<List<InstalledApp>> DiscoverInstalledAppsAsync(CancellationToken cancellationToken = default)
     {
         var completion = new TaskCompletionSource<List<InstalledApp>>(
             TaskCreationOptions.RunContinuationsAsynchronously);
@@ -20,7 +26,9 @@ public static class AppDiscoveryService
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                completion.TrySetResult(DiscoverInstalledApps());
+                var apps = DiscoverInstalledApps();
+                cancellationToken.ThrowIfCancellationRequested();
+                completion.TrySetResult(apps);
             }
             catch (OperationCanceledException)
             {
@@ -127,19 +135,20 @@ public static class AppDiscoveryService
                     }
 
                     stats.Resolved++;
-                    if (apps.ContainsKey(installPath))
-                    {
-                        stats.Duplicate++;
-                        continue;
-                    }
-
-                    apps[installPath] = new InstalledApp
+                    var app = new InstalledApp
                     {
                         Name = displayName,
                         InstallPath = installPath,
-                        ExePath = ResolveExePath(displayIcon)
+                        ExePath = ResolveExePath(displayIcon),
+                        IdentityKeys = { CreateIdentityKey("registry-key", rootKey.Name, keyPath, subKeyName) }
                     };
-                    stats.Added++;
+                    if (subKey.GetValue("Publisher") is string publisher && !string.IsNullOrWhiteSpace(publisher))
+                    {
+                        // MSI product codes can change during upgrades, even when the product is the same.
+                        app.IdentityKeys.Add(CreateIdentityKey("registry-product", rootKey.Name, keyPath,
+                            publisher.Trim(), displayName.Trim()));
+                    }
+                    AddOrMergeApp(apps, app, stats);
                 }
                 catch
                 {
@@ -185,19 +194,13 @@ public static class AppDiscoveryService
                         }
 
                         stats.Resolved++;
-                        if (apps.ContainsKey(installPath))
-                        {
-                            stats.Duplicate++;
-                            continue;
-                        }
-
-                        apps[installPath] = new InstalledApp
+                        AddOrMergeApp(apps, new InstalledApp
                         {
                             Name = Path.GetFileNameWithoutExtension(lnk),
                             InstallPath = installPath,
-                            ExePath = targetPath
-                        };
-                        stats.Added++;
+                            ExePath = targetPath,
+                            IdentityKeys = { CreateIdentityKey("shortcut", lnk) }
+                        }, stats);
                     }
                     catch
                     {
@@ -240,6 +243,7 @@ public static class AppDiscoveryService
 
                     var manifest = XDocument.Load(manifestPath);
                     var fallbackName = GetPackageDisplayName(manifest, package.DisplayName);
+                    var packageFamilyName = package.Id.FamilyName;
                     var resolvedPackage = false;
 
                     foreach (var application in manifest.Descendants().Where(e => e.Name.LocalName == "Application"))
@@ -254,19 +258,19 @@ public static class AppDiscoveryService
                             continue;
 
                         resolvedPackage = true;
-                        if (apps.ContainsKey(installPath))
-                        {
-                            stats.Duplicate++;
-                            continue;
-                        }
-
-                        apps[installPath] = new InstalledApp
+                        var app = new InstalledApp
                         {
                             Name = GetApplicationDisplayName(application, fallbackName),
                             InstallPath = installPath,
                             ExePath = exePath
                         };
-                        stats.Added++;
+                        var applicationId = application.Attribute("Id")?.Value;
+                        if (!string.IsNullOrWhiteSpace(packageFamilyName) &&
+                            !string.IsNullOrWhiteSpace(applicationId))
+                        {
+                            app.IdentityKeys.Add(CreateIdentityKey("appx", packageFamilyName, applicationId));
+                        }
+                        AddOrMergeApp(apps, app, stats);
                     }
 
                     if (resolvedPackage)
@@ -281,6 +285,22 @@ public static class AppDiscoveryService
             }
         });
     }
+
+    private static void AddOrMergeApp(Dictionary<string, InstalledApp> apps, InstalledApp app, DiscoveryStats stats)
+    {
+        if (apps.TryAdd(app.InstallPath, app))
+        {
+            stats.Added++;
+            return;
+        }
+
+        apps[app.InstallPath].IdentityKeys.UnionWith(app.IdentityKeys);
+        stats.Duplicate++;
+    }
+
+    private static string CreateIdentityKey(string source, params string[] parts) =>
+        source + ":" + string.Concat(parts.Select(part =>
+            part.Length.ToString(CultureInfo.InvariantCulture) + ":" + part));
 
     private static DiscoveryStats MeasureSource(string source, Action<DiscoveryStats> scan)
     {

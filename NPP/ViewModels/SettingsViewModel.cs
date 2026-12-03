@@ -43,10 +43,8 @@ public partial class SettingsViewModel : ObservableObject
 
     // Startup behavior
     [ObservableProperty] private bool _exitWhenClosed;
-    [ObservableProperty] private bool _startRoutingOnLaunch;
     [ObservableProperty] private bool _minimizeWhenStarted;
     [ObservableProperty] private bool _runAtStartup;
-    [ObservableProperty] private bool _startNodesOnLaunch;
     [ObservableProperty] private bool _checkUpdateWhenOpened;
     [ObservableProperty] private bool _checkBetaUpdate;
 
@@ -54,10 +52,8 @@ public partial class SettingsViewModel : ObservableObject
     {
         var s = _appState.Settings;
         ExitWhenClosed = s.ExitWhenClosed;
-        StartRoutingOnLaunch = s.Routing.AutoStart;
         MinimizeWhenStarted = s.MinimizeWhenStarted;
         RunAtStartup = s.RunAtStartup;
-        StartNodesOnLaunch = s.Nodes.AutoStart;
         CheckUpdateWhenOpened = s.CheckUpdateWhenOpened;
         CheckBetaUpdate = s.CheckBetaUpdate;
     }
@@ -65,14 +61,8 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnExitWhenClosedChanged(bool value) => ApplySetting(() =>
         _appState.Settings.ExitWhenClosed = value);
 
-    partial void OnStartRoutingOnLaunchChanged(bool value) => ApplySetting(() =>
-        _appState.Settings.Routing.AutoStart = value);
-
     partial void OnMinimizeWhenStartedChanged(bool value) => ApplySetting(() =>
         _appState.Settings.MinimizeWhenStarted = value);
-
-    partial void OnStartNodesOnLaunchChanged(bool value) => ApplySetting(() =>
-        _appState.Settings.Nodes.AutoStart = value);
 
     partial void OnCheckUpdateWhenOpenedChanged(bool value) => ApplySetting(() =>
         _appState.Settings.CheckUpdateWhenOpened = value);

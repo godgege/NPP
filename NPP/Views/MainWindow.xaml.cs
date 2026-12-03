@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
     private bool _mainViewModelDisposed;
     private InputNonClientPointerSource? _nonClientInputSource;
     private int _navigationVersion;
+    private bool _clientWasReady;
 
     public MainWindow()
     {
@@ -57,6 +58,7 @@ public sealed partial class MainWindow : Window
         _updateService = App.Services.GetRequiredService<VelopackUpdateService>();
         _embeddedClient = App.Services.GetRequiredService<EmbeddedV2rayNService>();
         _connectivity = App.Services.GetRequiredService<ProxyConnectivityService>();
+        _embeddedClient.StateChanged += EmbeddedClient_StateChanged;
         _mainViewModel.InitializeShell();
         _mainViewModel.PropertyChanged += MainViewModel_PropertyChanged;
         Title = AppDisplayName;
@@ -124,9 +126,13 @@ public sealed partial class MainWindow : Window
             var workArea = DisplayArea.GetFromWindowId(sender.Id, DisplayAreaFallback.Nearest).WorkArea;
             UpdateMinimumWindowSize(sender, scale, workArea);
         }
-        _embeddedClient.SetVisible(sender.IsVisible &&
+        var canShowClient = sender.IsVisible &&
             (sender.Presenter is not OverlappedPresenter presenter || presenter.State != OverlappedPresenterState.Minimized) &&
-            ContentFrame.CurrentSourcePageType == typeof(V2rayNPage));
+            ContentFrame.CurrentSourcePageType == typeof(V2rayNPage);
+        if (canShowClient && ContentFrame.Content is V2rayNPage nodePage)
+            nodePage.UpdateClientVisibility();
+        else
+            _embeddedClient.SetVisible(false);
     }
 
     private static void UpdateMinimumWindowSize(AppWindow window, double scale, RectInt32 workArea)
@@ -270,7 +276,8 @@ public sealed partial class MainWindow : Window
         var presenter = this.AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
         if (presenter != null && presenter.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
             presenter.Restore();
-        _embeddedClient.SetVisible(ContentFrame.CurrentSourcePageType == typeof(V2rayNPage));
+        if (ContentFrame.Content is V2rayNPage nodePage)
+            nodePage.UpdateClientVisibility();
     }
 
     public void ActivateFromSecondaryInstance()
@@ -295,7 +302,8 @@ public sealed partial class MainWindow : Window
 
         _ = _connectivity.CheckHomeAsync(_mainViewModel.ProxyHost, _mainViewModel.ProxyPort, startup: true);
         // 内置节点和应用分流独立启动。分流规则可以在节点的 SOCKS5 端口就绪之前安装。
-        var nodeStartup = settings.Nodes.AutoStart
+        // First-use downloads belong to the client tab; startup only reuses an installed client.
+        var nodeStartup = settings.Nodes.AutoStart && App.Services.GetRequiredService<V2rayNUpdateService>().InstalledVersion is not null
             ? StartEmbeddedClientAsync()
             : Task.CompletedTask;
         await _homeInitializationTask;
@@ -309,15 +317,31 @@ public sealed partial class MainWindow : Window
 
     private async Task StartEmbeddedClientAsync()
     {
+        if (_exitInProgress)
+            return;
         try
         {
             await _embeddedClient.EnsureStartedAsync(WindowNative.GetWindowHandle(this));
         }
         catch (Exception exception)
         {
+            if (_exitInProgress)
+                return;
             Serilog.Log.Error(exception, "The bundled v2rayN client could not be started");
             ShowNotification("内置 v2rayN 启动失败，可在“代理节点”页重试", isInfo: false);
         }
+    }
+
+    private void EmbeddedClient_StateChanged(object? sender, EventArgs args)
+    {
+        if (_embeddedClient.IsStarting || _embeddedClient.IsStopping)
+            return;
+        var ready = _embeddedClient.IsReady;
+        if (ready == _clientWasReady)
+            return;
+        _clientWasReady = ready;
+        if (!_exitInProgress)
+            _ = _connectivity.CheckHomeAsync(_mainViewModel.ProxyHost, _mainViewModel.ProxyPort, startup: ready);
     }
 
     public void ShowNotification(string text, bool isInfo = true)
@@ -338,7 +362,7 @@ public sealed partial class MainWindow : Window
         }
 
         var settings = App.State?.Settings;
-        if (settings != null && !settings.ExitWhenClosed)
+        if (settings != null && !settings.ShouldExitOnClose(_routingManager.CurrentState))
         {
             args.Cancel = true;
             MinimizeToTray();
@@ -447,6 +471,7 @@ public sealed partial class MainWindow : Window
         {
             _connectivity.Dispose();
             _mainViewModel.PropertyChanged -= MainViewModel_PropertyChanged;
+            _embeddedClient.StateChanged -= EmbeddedClient_StateChanged;
             _mainViewModel.Dispose();
             _mainViewModelDisposed = true;
         }

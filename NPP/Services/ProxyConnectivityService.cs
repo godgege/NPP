@@ -13,8 +13,6 @@ public sealed class ConnectionHealth : ObservableObject
     public ConnectionHealthState State { get; private set; }
     public string Message { get; private set; } = "未检测";
     public bool CanCheck => State != ConnectionHealthState.Checking;
-    public string ButtonText => CanCheck ? "检测连通" : "检测中…";
-    public string Tooltip => $"{Message}\n点击“检测连通”可重新检测当前 SOCKS5 入口。";
     public Brush IndicatorBrush => new SolidColorBrush(State switch
     {
         ConnectionHealthState.Connected => ColorHelper.FromArgb(255, 30, 166, 114),
@@ -30,8 +28,6 @@ public sealed class ConnectionHealth : ObservableObject
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(Message));
         OnPropertyChanged(nameof(CanCheck));
-        OnPropertyChanged(nameof(ButtonText));
-        OnPropertyChanged(nameof(Tooltip));
         OnPropertyChanged(nameof(IndicatorBrush));
     }
 

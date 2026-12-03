@@ -6,28 +6,43 @@
 {
   "schemaVersion": 1,
   "runAtStartup": true,
+  "exitWhenClosed": true,
   "routing": {
     "autoStart": true,
     "proxyHost": "127.0.0.1",
     "proxyPort": "10808",
-    "useLocalhost": true,
     "advanced": {
       "enableUdp": true,
-      "includeChildProcesses": false,
+      "includeChildProcesses": true,
       "bypassLan": true,
       "dnsServer": "1.1.1.1:53"
     },
     "applicationDirectories": [],
-    "processGroups": {}
+    "processGroups": {},
+    "manualApplicationTargets": {}
   },
-  "nodes": { "autoStart": true }
+  "nodes": { "startWithNpp": false }
 }
 ```
 
 普通安装和直接运行使用 `%LOCALAPPDATA%\NPP\`。Velopack 便携版使用 `.portable` 标记所在的目录，与安装版数据隔离。v2rayN 的节点、订阅和配置仍保存在该数据目录下的 `clients/v2rayN/guiConfigs/`。
 
+MSI 的默认机器安装目录为 64 位 `Program Files\NPP`，也可以显式指定安装目录。交互卸载时可勾选“保留用户数据”，保留发起卸载的 Windows 用户的整个 `%LOCALAPPDATA%\NPP\` 目录，包含设置、日志、客户端缓存、节点和订阅。默认不勾选。静默卸载可给 `msiexec /x` 加上 `NPP_KEEP_DATA=1`，覆盖升级自动保留这些数据。通过免安装目录直接运行的 NPP 与安装版共用这份用户数据。带 `.portable` 标记的便携版使用独立目录。
+
+`routing.advanced.includeChildProcesses` 默认 `true`，同时代理所选程序启动的所有层级子进程，包括 git、Python、下载工具等，代理范围可能超出预期。可在“应用分流 → 分流设置 → 代理全部子进程”关闭；已有配置中保存的开关值保持不变。
+
+`routing.manualApplicationTargets` 保存手动添加的文件夹和 EXE，`routing.processGroups` 保存勾选项对应的 EXE 清单。取消勾选会保留手动条目。旧版从目录逐个选中的 EXE 会作为固定清单保留，再次勾选时继续使用原有范围。
+
+`routing.selectedApplicationIdentities` 保存已勾选的已安装应用的发现标识。应用升级后更换目录时，NPP 会在能唯一匹配应用的情况下迁移勾选，并用原有 EXE 清单恢复规则。手动添加的路径按所选位置保存。
+
 首次启动时，`ApplicationData` 只复制旧位置的设置、日志和客户端数据，已有新文件不会被覆盖；成功后写入一次性导入标记。`SettingsUpgrade` 通过 JSON 字段读取旧扁平设置，不实例化旧配置类型。原内容保存在 `data/settings.pre-v1.json`，转换后立即写成当前格式。旧路径名和字段名仅用于这次导入，不作为运行时模型或备用模式。
 
 普通保存使用临时文件和原子替换，并生成 `settings.json.bak`。损坏的主文件可从有效备份恢复；未知的更高格式版本会报错并保留原文件，不进行降级覆盖。
+
+`exitWhenClosed` 默认 `true`：分流停止时关闭窗口直接退出，分流启动中、运行中或停止中则最小化到托盘；关闭此选项后始终最小化到托盘。旧版的 `exitWhenRoutingStopped` 条件选项会在读取时与旧关闭设置合并，随后不再写入。正常退出仍会保存设置并清理分流和客户端资源。
+
+节点页始终显示，客户端按标签页组织。进入页面只展示状态，点击启动按钮后才会下载并运行客户端。`nodes.startWithNpp` 默认 `false`，由用户显式选择是否随 NPP 启动已下载的客户端；旧版 `nodes.enabled` 和默认开启的 `nodes.autoStart` 不再沿用或写入。安装包只携带下载元信息及许可证，客户端保存到用户数据目录，停止进程会保留下载文件和节点数据，分流设置保持独立。
+
+旧版 `routing.useLocalhost` 在读取时一次性转换为实际代理地址，随后清除并不再写入。首页地址输入不再受此选项限制，保存其他分流设置也不会重置已填写的代理地址。
 
 读取与写入错误分别处理：转换或恢复时写入失败不会回退到旧备份，也不会替换当前内存设置；新结构缺少格式标记时不会被当成旧配置覆盖。自启设置失败回滚依据最近实际落盘的快照。数据复制在启动后台任务中执行，异常进入统一启动日志流程。

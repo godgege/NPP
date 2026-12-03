@@ -10,12 +10,15 @@ public sealed class AppSettings
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public bool RunAtStartup { get; set; } = true;
     public bool MinimizeWhenStarted { get; set; }
-    public bool ExitWhenClosed { get; set; }
+    public bool ExitWhenClosed { get; set; } = true;
     public bool CheckUpdateWhenOpened { get; set; } = true;
     public bool CheckBetaUpdate { get; set; }
     public string Language { get; set; } = "System";
     public RoutingPreferences Routing { get; set; } = new();
     public NodePreferences Nodes { get; set; } = new();
+
+    public bool ShouldExitOnClose(RoutingState routingState) =>
+        ExitWhenClosed && routingState == RoutingState.Stopped;
 
     public void Normalize()
     {
@@ -28,19 +31,92 @@ public sealed class AppSettings
         Routing ??= new();
         Nodes ??= new();
         Routing.Advanced ??= new();
-        Routing.ProxyHost = string.IsNullOrWhiteSpace(Routing.ProxyHost) ? "127.0.0.1" : Routing.ProxyHost.Trim();
+        Routing.ProxyHost = Routing.UseLocalhost ? "127.0.0.1"
+            : string.IsNullOrWhiteSpace(Routing.ProxyHost) ? "127.0.0.1" : Routing.ProxyHost.Trim();
+        Routing.UseLocalhost = false;
         Routing.ProxyPort = string.IsNullOrWhiteSpace(Routing.ProxyPort) ? "10808" : Routing.ProxyPort.Trim();
-        Routing.ApplicationDirectories = (Routing.ApplicationDirectories ?? []).Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        Routing.ApplicationDirectories = NormalizeSelectionPaths(Routing.ApplicationDirectories ?? []);
+        Routing.SelectedApplicationIdentities = NormalizeApplicationIdentities(Routing.SelectedApplicationIdentities);
         var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, paths) in Routing.ProcessGroups ?? [])
         {
             if (string.IsNullOrWhiteSpace(key)) continue;
-            groups[key] = (groups.GetValueOrDefault(key) ?? []).Concat(paths ?? [])
-                .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            groups[key] = NormalizeSelectionPaths((groups.GetValueOrDefault(key) ?? []).Concat(paths ?? []));
         }
         Routing.ProcessGroups = groups;
+        Routing.ManualApplicationTargets = NormalizeManualApplicationTargets(Routing.ManualApplicationTargets, groups);
         if (DnsEndpoint.TryNormalize(Routing.Advanced.DnsServer, out var dns)) Routing.Advanced.DnsServer = dns;
         else Routing.Advanced.DnsServer = new RoutingOptions().DnsServer;
+    }
+
+    private static List<string> NormalizeSelectionPaths(IEnumerable<string> paths) => paths
+        .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private static Dictionary<string, List<string>> NormalizeApplicationIdentities(
+        Dictionary<string, List<string>>? savedIdentities)
+    {
+        var identities = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (installDirectory, identifiers) in savedIdentities ?? [])
+        {
+            var path = NormalizeAbsoluteApplicationPath(installDirectory.Trim());
+            if (path is null) continue;
+
+            var merged = NormalizeSelectionPaths((identities.GetValueOrDefault(path) ?? [])
+                .Concat((identifiers ?? []).Select(identifier => identifier?.Trim() ?? string.Empty)));
+            if (merged.Count > 0) identities[path] = merged;
+        }
+        return identities;
+    }
+
+    private static Dictionary<string, List<string>?> NormalizeManualApplicationTargets(
+        Dictionary<string, List<string>?>? savedTargets, Dictionary<string, List<string>> groups)
+    {
+        var targets = new Dictionary<string, List<string>?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (sourceKey, paths) in savedTargets ?? [])
+        {
+            var key = NormalizeManualApplicationSource(sourceKey, out var isDirectory);
+            if (key is null) continue;
+            if (!isDirectory || paths is null)
+                targets[key] = null;
+            else if (!targets.TryGetValue(key, out var existing) || existing is not null)
+                targets[key] = NormalizeSelectionPaths((existing ?? []).Concat(paths));
+        }
+
+        var knownKeys = targets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (sourceKey, paths) in groups)
+        {
+            if (paths.Count == 0) continue;
+            var key = NormalizeManualApplicationSource(sourceKey, out var isDirectory);
+            if (key is not null && isDirectory && !knownKeys.Contains(key))
+                targets[key] = NormalizeSelectionPaths((targets.GetValueOrDefault(key) ?? []).Concat(paths));
+        }
+        return targets;
+    }
+
+    private static string? NormalizeManualApplicationSource(string sourceKey, out bool isDirectory)
+    {
+        const string DirectoryPrefix = "directory|";
+        const string FilePrefix = "file|";
+        isDirectory = sourceKey.StartsWith(DirectoryPrefix, StringComparison.OrdinalIgnoreCase);
+        if (!isDirectory && !sourceKey.StartsWith(FilePrefix, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var prefix = isDirectory ? DirectoryPrefix : FilePrefix;
+        var path = sourceKey[prefix.Length..].Trim();
+        // Older directory keys trimmed the separator from drive roots.
+        if (isDirectory && path.Length == 2 && path[1] == ':') path += Path.DirectorySeparatorChar;
+        if (!isDirectory && !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var fullPath = NormalizeAbsoluteApplicationPath(path);
+        return fullPath is null ? null : prefix + fullPath;
+    }
+
+    private static string? NormalizeAbsoluteApplicationPath(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return null;
+        try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 }
