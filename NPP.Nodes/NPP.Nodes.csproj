@@ -18,7 +18,7 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>NPP.Interaction.Checks</_Parameter1>
     </AssemblyAttribute>
-    <PackageReference Include="Serilog" Version="2.12.0" />
+    <PackageReference Include="Serilog" Version="4.4.1" />
     <Content Include="V2rayN\v2rayN.package.json"
              Link="clients\v2rayN\package.json"
              CopyToOutputDirectory="PreserveNewest"
