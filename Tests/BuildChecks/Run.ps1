@@ -50,7 +50,10 @@ $fixtureVersionXml = @'
 '@
 [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($fixtureVersionPath)) | Out-Null
 [IO.File]::WriteAllText($fixtureVersionPath, $fixtureVersionXml)
-$environmentNames = @('GITHUB_ACTIONS', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_REF_TYPE', 'GITHUB_REF_NAME')
+$environmentNames = @(
+    'GITHUB_ACTIONS', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_REF_TYPE', 'GITHUB_REF_NAME',
+    'NPP_BUILD_CHECKS_LAUNCHER', 'NPP_BUILD_CHECKS_SHORTCUT_OUTPUT'
+)
 $originalEnvironment = @{}
 foreach ($name in $environmentNames) {
     $originalEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -143,13 +146,29 @@ try {
         (Get-FileHash -LiteralPath $launcherFixture).Hash -eq (Get-FileHash -LiteralPath $launcherSource).Hash) 'packaging refreshes the fixed launcher from its source'
     $shortcutPath = Join-Path $repositoryRoot 'Launch latest.lnk'
     $shortcutOutput = Join-Path $repositoryRoot 'shortcut-selection.txt'
+    [Environment]::SetEnvironmentVariable('NPP_BUILD_CHECKS_LAUNCHER', $launcherFixture)
+    [Environment]::SetEnvironmentVariable('NPP_BUILD_CHECKS_SHORTCUT_OUTPUT', $shortcutOutput)
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = $launcherFixture
+    # Resolve the localized batch file inside cmd, avoiding Shell Link target
+    # validation on localized document paths on hosted runners.
+    $shortcut.TargetPath = $env:ComSpec
     $shortcut.WorkingDirectory = $repositoryRoot
-    $shortcut.Arguments = '/check > "' + $shortcutOutput + '" 2>&1'
+    $shortcut.Arguments = '/d /c call "%NPP_BUILD_CHECKS_LAUNCHER%" /check > "%NPP_BUILD_CHECKS_SHORTCUT_OUTPUT%" 2>&1'
     $shortcut.Save()
+    $savedShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
     function Check-ShortcutBuild([string] $Number) {
-        $process = Start-Process -FilePath $shortcutPath -WindowStyle Hidden -Wait -PassThru
+        if ($originalEnvironment['GITHUB_ACTIONS'] -eq 'true') {
+            # Hosted runners have no interactive Explorer session.
+            $launchOptions = @{
+                FilePath = $savedShortcut.TargetPath
+                ArgumentList = $savedShortcut.Arguments
+                WorkingDirectory = $savedShortcut.WorkingDirectory
+            }
+            $process = Start-Process @launchOptions -WindowStyle Hidden -Wait -PassThru
+        }
+        else {
+            $process = Start-Process -FilePath $shortcutPath -WindowStyle Hidden -Wait -PassThru
+        }
         $selection = Get-Content -LiteralPath $shortcutOutput -Encoding Oem -Raw
         if ($process.ExitCode -ne 0) { throw $selection }
         Check ($selection.Trim().EndsWith("\1.1.14+$Number\NPP\NPP.exe")) "the same Windows shortcut selects build $Number"
