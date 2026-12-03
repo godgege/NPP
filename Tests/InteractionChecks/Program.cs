@@ -262,9 +262,11 @@ internal static class InteractionChecks
             var fileRow = viewModel.FilteredApps.Single(row => row.Kind == ApplicationTargetKind.Executable);
             var folderRow = viewModel.FilteredApps.Single(row => row.Kind == ApplicationTargetKind.Directory);
             Check(fileRow.IsManualEntry && folderRow.IsManualEntry && !fileRow.IsSelected && !folderRow.IsSelected &&
-                  !fileRow.IsExpanded && !folderRow.IsExpanded && viewModel.FilteredApps[0] == folderRow &&
+                  !fileRow.IsExpanded && !folderRow.IsExpanded &&
+                  viewModel.FilteredApps.Select(row => row.SourceKey)
+                      .SequenceEqual([group.SourceKey, fileRow.SourceKey, folderRow.SourceKey]) &&
                   viewModel.ProcessGroups.Single() == group,
-                "direct additions create collapsed unchecked rows, with folders before active apps and files");
+                "direct additions put collapsed unchecked files and folders after the checked app");
 
             var reloadedState = new ApplicationState(root, state.ExecutablePath, root);
             var reloadedStore = new SettingsStore(reloadedState);
@@ -292,7 +294,8 @@ internal static class InteractionChecks
             viewModel.ClearSelection();
             await viewModel.WaitForActiveOperationAsync();
             await reloadedStore.LoadAsync();
-            Check(viewModel.FilteredApps.Count == 2 && viewModel.FilteredApps[0].Kind == ApplicationTargetKind.Directory &&
+            Check(viewModel.FilteredApps.Select(row => row.Kind)
+                      .SequenceEqual([ApplicationTargetKind.Executable, ApplicationTargetKind.Directory]) &&
                   viewModel.FilteredApps.All(row => row.IsManualEntry && !row.IsSelected) &&
                   reloadedState.Settings.Routing.ProcessGroups.Count == 0 &&
                   reloadedState.Settings.Routing.ManualApplicationTargets.Count == 2,
@@ -352,6 +355,7 @@ internal static class InteractionChecks
             await CheckLegacyApplicationRelocationAsync(root, Check);
             await CheckStaleApplicationRulesAsync(root, Check);
             await CheckMissingManualTargetsAsync(root, Check);
+            await CheckApplicationListOrderingAsync(root, Check);
 
             pending = new TaskCompletionSource<List<InstalledApp>>(TaskCreationOptions.RunContinuationsAsynchronously);
             catalog.Discover = token => pending.Task.WaitAsync(token);
@@ -719,6 +723,63 @@ internal static class InteractionChecks
               savedAfterStop.ManualApplicationTargets.Keys.SequenceEqual([keptFolderKey]) &&
               savedAfterStop.ProcessGroups.Count == 0,
             "stopping routing cleans the checked manual target that went missing and keeps the existing empty folder");
+    }
+
+    private static async Task CheckApplicationListOrderingAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Path.Combine(root, "application-list-order");
+        var firstFile = Path.Combine(fixture, "B tool.exe");
+        var lastFile = Path.Combine(fixture, "Y tool.exe");
+        var firstFolder = Path.Combine(fixture, "A folder");
+        var lastFolder = Path.Combine(fixture, "Z folder");
+        var firstApp = Path.Combine(fixture, "A app");
+        var lastApp = Path.Combine(fixture, "Z app");
+        foreach (var executable in new[]
+                 {
+                     firstFile, lastFile, Path.Combine(firstFolder, "folder.exe"), Path.Combine(lastFolder, "folder.exe"),
+                     Path.Combine(firstApp, "app.exe"), Path.Combine(lastApp, "app.exe")
+                 })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+            await File.WriteAllTextAsync(executable, "test executable");
+        }
+
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), Path.Combine(fixture, "settings"));
+        var store = new SettingsStore(state);
+        var catalog = new FakeDiscovery
+        {
+            Discover = _ => Task.FromResult(new List<InstalledApp>
+            {
+                new() { Name = "Z app", InstallPath = lastApp },
+                new() { Name = "A app", InstallPath = firstApp }
+            })
+        };
+        using var viewModel = new MainViewModel(state, new RoutingManager(new ProcessRouter(new FakeBackend()), state),
+            store, catalog);
+        await viewModel.InitializeAsync();
+        await viewModel.AddApplicationDirectoryAsync(lastFolder);
+        await viewModel.AddApplicationDirectoryAsync(firstFolder);
+        await viewModel.AddApplicationExecutableAsync(lastFile);
+        await viewModel.AddApplicationExecutableAsync(firstFile);
+
+        IEnumerable<string> Names() => viewModel.FilteredApps.Select(row => row.Name);
+        Task SelectAsync(string path, bool selected) =>
+            viewModel.SetApplicationSelectedAsync(viewModel.FilteredApps.Single(row => row.InstallPath == path), selected);
+
+        check(Names().SequenceEqual(["B tool.exe", "Y tool.exe", "A folder", "Z folder", "A app", "Z app"]),
+            "unchecked executable, folder, and discovered app groups each sort by name");
+
+        await SelectAsync(lastApp, true);
+        await SelectAsync(lastFile, true);
+        await SelectAsync(firstFolder, true);
+        check(Names().SequenceEqual(["A folder", "Y tool.exe", "Z app", "B tool.exe", "Z folder", "A app"]) &&
+              viewModel.FilteredApps.Take(3).All(row => row.IsSelected),
+            "checking rows moves them into one name-sorted group ahead of every unchecked kind");
+
+        await SelectAsync(firstFolder, false);
+        check(Names().SequenceEqual(["Y tool.exe", "Z app", "B tool.exe", "A folder", "Z folder", "A app"]) &&
+              !viewModel.FilteredApps[3].IsSelected,
+            "unchecking a row returns it to the right place in its source group");
     }
 }
 

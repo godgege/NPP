@@ -755,8 +755,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var visible = rows.Values
             .Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                           row.InstallPath.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(row => row.Kind == ApplicationTargetKind.Directory)
-            .ThenBy(row => row.Kind == ApplicationTargetKind.Executable)
+            .OrderBy(row => row switch
+            {
+                { IsSelected: true } => 0,
+                { Kind: ApplicationTargetKind.Executable } => 1,
+                { Kind: ApplicationTargetKind.Directory } => 2,
+                _ => 3
+            })
             .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(row => row.InstallPath, StringComparer.OrdinalIgnoreCase)
             .ToArray();
