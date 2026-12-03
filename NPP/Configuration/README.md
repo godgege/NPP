@@ -33,7 +33,9 @@ MSI 的默认机器安装目录为 64 位 `Program Files\NPP`，也可以显式�
 
 `routing.manualApplicationTargets` 保存手动添加的文件夹和 EXE，`routing.processGroups` 保存勾选项对应的 EXE 清单。取消勾选会保留手动条目。旧版从目录逐个选中的 EXE 会作为固定清单保留，再次勾选时继续使用原有范围。
 
-`routing.selectedApplicationIdentities` 保存已勾选的已安装应用的发现标识。应用升级后更换目录时，NPP 会在能唯一匹配应用的情况下迁移勾选，并用原有 EXE 清单恢复规则。手动添加的路径按所选位置保存。
+`routing.selectedApplicationIdentities` 和 `routing.selectedApplicationExecutableNames` 保存已勾选的已安装应用的发现标识和已识别的主 EXE 文件名。应用升级后更换目录时，NPP 先寻找唯一匹配的应用，再确认主 EXE 同名，之后用原有 EXE 清单恢复勾选。旧配置可用原清单中的 EXE 核对当前识别到的主 EXE。手动添加的路径按所选位置保存。
+
+加载或刷新应用列表时，NPP 会先尝试迁移规则，再从自动发现的应用规则中清除确认已不存在的 EXE 路径。没有剩余路径的旧规则会连同应用标识一起清除。手动添加的文件和文件夹也会在确认路径已不存在时清理，旧目录规则里仍存在的手选 EXE 会保留。文件仍存在或访问结果无法确认时会保留记录。运行中刷新可清理未勾选的失效手动条目，已勾选的规则在停止后重新查找再处理。
 
 首次启动时，`ApplicationData` 只复制旧位置的设置、日志和客户端数据，已有新文件不会被覆盖；成功后写入一次性导入标记。`SettingsUpgrade` 通过 JSON 字段读取旧扁平设置，不实例化旧配置类型。原内容保存在 `data/settings.pre-v1.json`，转换后立即写成当前格式。旧路径名和字段名仅用于这次导入，不作为运行时模型或备用模式。
 

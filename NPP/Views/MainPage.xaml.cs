@@ -78,6 +78,18 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
             Connectivity.SetHomeEndpoint(ViewModel.ProxyHost, ViewModel.ProxyPort);
         if (e.PropertyName == nameof(MainViewModel.IsHomeLoaded))
             TryMaterializeHomeContent();
+        if (e.PropertyName == nameof(MainViewModel.IsRoutingRunning) &&
+            _shouldLoadHomeContent && RoutingStartStopButton is { } button)
+            UpdateRoutingButtonStyle(button);
+    }
+
+    private void RoutingStartStopButton_Loaded(object sender, RoutedEventArgs e) =>
+        UpdateRoutingButtonStyle((Button)sender);
+
+    private void UpdateRoutingButtonStyle(Button button)
+    {
+        var styleKey = ViewModel.IsRoutingRunning ? "HomeRunningActionButtonStyle" : "HomePrimaryActionButtonStyle";
+        button.Style = (Style)Application.Current.Resources[styleKey];
     }
 
     private void TryMaterializeHomeContent()

@@ -13,6 +13,7 @@ public sealed class RoutingPreferences
     public RoutingOptions Advanced { get; set; } = new();
     public List<string> ApplicationDirectories { get; set; } = [];
     public Dictionary<string, List<string>> SelectedApplicationIdentities { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> SelectedApplicationExecutableNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<string>> ProcessGroups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     // Null targets use the source path directly. Legacy directory targets retain their fixed executable list.
     public Dictionary<string, List<string>?> ManualApplicationTargets { get; set; } = new(StringComparer.OrdinalIgnoreCase);

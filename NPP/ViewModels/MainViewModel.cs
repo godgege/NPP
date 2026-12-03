@@ -41,6 +41,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _shellInitialized;
     private bool _isInitializing;
     private bool _homeInitializationSucceeded;
+    private bool _reconcileAfterStop;
     private CancellationTokenSource? _applicationScanCts;
     private CancellationTokenSource? _appRefreshCts;
 
@@ -97,6 +98,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> ProxyProtocols { get; } = [Socks5Protocol];
 
     public RoutingState CurrentState => _routingManager.CurrentState;
+    public bool IsRoutingRunning => CurrentState == RoutingState.Running;
 
     public Visibility RunningRuleLockVisibility => CurrentState == RoutingState.Running
         ? Visibility.Visible
@@ -326,14 +328,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             foreach (var group in result.ProcessGroups)
                 ProcessGroups.Add(group);
 
-            ApplyRelocatedApplications(result.Relocations);
+            ApplyApplicationRuleChanges(result.Changes);
             ApplyFilter();
             _homeInitializationSucceeded = true;
             HomeLoadError = string.Empty;
-            var identities = _appState.Settings.Routing.SelectedApplicationIdentities;
-            if (result.Relocations.Count > 0 || _allApps.Any(app => app.IsSelected && app.IdentityKeys.Count > 0 &&
-                    (!identities.TryGetValue(NormalizePath(app.InstallPath), out var saved) ||
-                     !app.IdentityKeys.IsSubsetOf(saved))))
+            if (result.Changes.HasChanges || _allApps.Any(NeedsSelectionMetadata))
                 await SaveSelectionAsync();
         }
         catch (Exception e)
@@ -364,8 +363,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
             StringComparer.OrdinalIgnoreCase);
         var identities = settings.Routing.SelectedApplicationIdentities.ToDictionary(pair => pair.Key,
             pair => pair.Value.ToList(), StringComparer.OrdinalIgnoreCase);
+        var executableNames = new Dictionary<string, string>(settings.Routing.SelectedApplicationExecutableNames,
+            StringComparer.OrdinalIgnoreCase);
         return new HomeInitializationSnapshot(savedPaths, CopySavedGroups(settings.Routing.ProcessGroups),
-            manualTargets, identities);
+            manualTargets, identities, executableNames);
+    }
+
+    private bool NeedsSelectionMetadata(InstalledApp app)
+    {
+        if (!app.IsSelected)
+            return false;
+
+        var routing = _appState.Settings.Routing;
+        var path = NormalizePath(app.InstallPath);
+        var savedIdentities = routing.SelectedApplicationIdentities.GetValueOrDefault(path) ?? [];
+        var executableName = Path.GetFileName(GetDeclaredExecutablePath(app));
+        return !app.IdentityKeys.IsSubsetOf(savedIdentities) ||
+               (executableName != null && !executableName.Equals(
+                   routing.SelectedApplicationExecutableNames.GetValueOrDefault(path), StringComparison.OrdinalIgnoreCase));
     }
 
     private static HomeInitializationResult BuildInitializationResult(
@@ -414,7 +429,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 groups.Add(group);
         }
 
-        return new HomeInitializationResult(apps, groups, FindRelocatedApplications(apps, snapshot));
+        return new HomeInitializationResult(apps, groups, ReconcileApplicationRules(apps, snapshot));
     }
 
     private static void RestoreDiscoveredPathsInto(string installPath, ProcessGroup group)
@@ -565,22 +580,37 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return;
 
             var snapshot = CaptureInitializationSnapshot();
-            List<RelocatedApplication> relocations = CanCommitConfiguration
-                ? await Task.Run(() => FindRelocatedApplications(apps, snapshot, cancellation.Token), cancellation.Token)
-                : [];
+            var reconciledInstalledApps = CanCommitConfiguration;
+            var changes = await Task.Run(
+                () => ReconcileApplicationRules(apps, snapshot, reconciledInstalledApps, cancellation.Token),
+                cancellation.Token);
+            if (!reconciledInstalledApps && CanCommitConfiguration)
+            {
+                reconciledInstalledApps = true;
+                changes = await Task.Run(() => ReconcileApplicationRules(apps, snapshot, token: cancellation.Token),
+                    cancellation.Token);
+            }
             if (_isShuttingDown || cancellation.IsCancellationRequested)
                 return;
 
-            // Refresh discovery only. Keep the live rule groups and their edited
-            // process paths intact, including applications absent from this scan.
             var selectedSources = ProcessGroups.Select(group => group.SourceKey)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var app in apps)
                 app.IsSelected = selectedSources.Contains(CreateAppSourceKey(app.InstallPath));
             _allApps = apps;
-            if (CanCommitConfiguration && relocations.Count > 0)
+            _reconcileAfterStop = !reconciledInstalledApps || !CanCommitConfiguration;
+            if (_reconcileAfterStop)
             {
-                ApplyRelocatedApplications(relocations);
+                // Only unused manual entries can disappear during a live session.
+                var unused = changes.RemovedSourceKeys.Where(sourceKey =>
+                        snapshot.ManualTargets.ContainsKey(sourceKey) && !selectedSources.Contains(sourceKey) &&
+                        (snapshot.SavedGroups.GetValueOrDefault(sourceKey)?.Count ?? 0) == 0)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                changes = new ApplicationRuleChanges([], unused, new(StringComparer.OrdinalIgnoreCase));
+            }
+            if (changes.HasChanges)
+            {
+                ApplyApplicationRuleChanges(changes);
                 await SaveSelectionAsync();
             }
             ApplyFilter();
@@ -635,6 +665,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _explicitlyRemovedSourceKeys.UnionWith(settings.Routing.ProcessGroups.Keys);
         settings.Routing.ApplicationDirectories.Clear();
         settings.Routing.SelectedApplicationIdentities.Clear();
+        settings.Routing.SelectedApplicationExecutableNames.Clear();
         settings.Routing.ProcessGroups.Clear();
         ApplicationSelectionStatusText = "已清除勾选";
         ApplyFilter();
@@ -651,6 +682,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (e.PropertyName == nameof(RoutingManager.CurrentState))
         {
             OnPropertyChanged(nameof(CurrentState));
+            OnPropertyChanged(nameof(IsRoutingRunning));
             OnPropertyChanged(nameof(RoutingButtonText));
             OnPropertyChanged(nameof(RoutingButtonGlyph));
             OnPropertyChanged(nameof(RoutingStatusBrush));
@@ -905,32 +937,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private async Task<bool> StopCoreAsync()
     {
         var stopped = await _routingManager.StopAsync();
-        if (!stopped || !CanCommitConfiguration || IsRefreshingApps)
-            return stopped;
-
-        var apps = _allApps;
-        var snapshot = CaptureInitializationSnapshot();
-        IsRefreshingApps = true;
-        try
-        {
-            var relocations = await Task.Run(() => FindRelocatedApplications(apps, snapshot));
-            if (CanCommitConfiguration && ReferenceEquals(apps, _allApps) && relocations.Count > 0)
-            {
-                ApplyRelocatedApplications(relocations);
-                ApplyFilter();
-                await SaveSelectionAsync();
-            }
-        }
-        catch (Exception exception)
-        {
-            Serilog.Log.Warning(exception, "Unable to restore selections for relocated applications");
-        }
-        finally
-        {
-            IsRefreshingApps = false;
-        }
-
-        return true;
+        if (stopped && _reconcileAfterStop && CanCommitConfiguration)
+            await RefreshAppsCoreAsync();
+        return stopped;
     }
 
     private void SetActiveOperation(Task operation)
@@ -1230,15 +1239,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         settings.Routing.ProxyHost = ProxyHost;
         settings.Routing.ProxyPort = ProxyPort;
 
-        // Discovery can be partial when a registry hive, package directory, or
-        // drive is temporarily unavailable. Only replace paths for applications
-        // that were actually discovered; keep unresolved saved rules intact.
-        var discoveredPaths = _allApps
-            .Select(app => NormalizePath(app.InstallPath))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Discovery reconciles moves and confirmed deletions before saving.
+        // An unresolved selection can still have a saved, temporarily inaccessible EXE.
         settings.Routing.ApplicationDirectories = settings.Routing.ApplicationDirectories
-            .Where(path => !discoveredPaths.Contains(NormalizePath(path)) &&
-                           !_explicitlyRemovedSourceKeys.Contains(CreateAppSourceKey(path)))
+            .Where(path => !_explicitlyRemovedSourceKeys.Contains(CreateAppSourceKey(path)))
             .Concat(_allApps.Where(app => app.IsSelected).Select(app => app.InstallPath))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -1248,25 +1252,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var identities = settings.Routing.SelectedApplicationIdentities;
         foreach (var oldPath in identities.Keys.Where(path => !selectedDirectories.Contains(path)).ToArray())
             identities.Remove(oldPath);
-        foreach (var app in _allApps.Where(app => app.IsSelected && app.IdentityKeys.Count > 0))
+        var executableNames = settings.Routing.SelectedApplicationExecutableNames;
+        foreach (var oldPath in executableNames.Keys.Where(path => !selectedDirectories.Contains(path)).ToArray())
+            executableNames.Remove(oldPath);
+        foreach (var app in _allApps.Where(app => app.IsSelected))
         {
             var appPath = NormalizePath(app.InstallPath);
-            var saved = identities.GetValueOrDefault(appPath) ?? [];
-            identities[appPath] = saved.Concat(app.IdentityKeys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (app.IdentityKeys.Count > 0)
+            {
+                var saved = identities.GetValueOrDefault(appPath) ?? [];
+                identities[appPath] = saved.Concat(app.IdentityKeys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            }
+            if (Path.GetFileName(GetDeclaredExecutablePath(app)) is { } executableName)
+                executableNames[appPath] = executableName;
         }
 
         var persistedGroups = CopySavedGroups(settings.Routing.ProcessGroups);
         foreach (var sourceKey in _explicitlyRemovedSourceKeys)
             persistedGroups.Remove(sourceKey);
-
-        var discoveredAppSourceKeys = _allApps
-            .Select(app => CreateAppSourceKey(app.InstallPath))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var sourceKey in discoveredAppSourceKeys)
-        {
-            if (ProcessGroups.All(group => !group.SourceKey.Equals(sourceKey, StringComparison.OrdinalIgnoreCase)))
-                persistedGroups.Remove(sourceKey);
-        }
 
         foreach (var group in ProcessGroups.Where(group => !string.IsNullOrWhiteSpace(group.SourceKey)))
         {
@@ -1447,12 +1450,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HashSet<string> SavedPaths,
         Dictionary<string, List<string>> SavedGroups,
         Dictionary<string, List<string>?> ManualTargets,
-        Dictionary<string, List<string>> ApplicationIdentities);
+        Dictionary<string, List<string>> ApplicationIdentities,
+        Dictionary<string, string> ApplicationExecutableNames);
 
     private sealed record HomeInitializationResult(
         List<InstalledApp> Apps,
         List<ProcessGroup> ProcessGroups,
-        List<RelocatedApplication> Relocations);
+        ApplicationRuleChanges Changes);
 
     public sealed record AdvancedProxySettings(
         bool EnableUdp,

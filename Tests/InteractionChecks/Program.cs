@@ -350,6 +350,8 @@ internal static class InteractionChecks
 
             await CheckApplicationRelocationAsync(root, Check);
             await CheckLegacyApplicationRelocationAsync(root, Check);
+            await CheckStaleApplicationRulesAsync(root, Check);
+            await CheckMissingManualTargetsAsync(root, Check);
 
             pending = new TaskCompletionSource<List<InstalledApp>>(TaskCreationOptions.RunContinuationsAsynchronously);
             catalog.Discover = token => pending.Task.WaitAsync(token);
@@ -380,6 +382,7 @@ internal static class InteractionChecks
         const string stableIdentity = "appx|TestPublisher.MoveableApp|Main";
         const string otherIdentity = "appx|AnotherPublisher.SameName|Main";
         const string primaryName = "application.exe";
+        const string replacementName = "replacement.exe";
         const string extraName = "helper.exe";
         var fixture = Path.Combine(root, "application-relocation");
         var settingsDirectory = Path.Combine(fixture, "settings");
@@ -390,11 +393,11 @@ internal static class InteractionChecks
         var externalExecutable = Path.Combine(fixture, "external.exe");
 
         string ExecutableIn(string directory, string name) => Path.Combine(directory, "bin", name);
-        InstalledApp AppIn(string directory, string identity) => new()
+        InstalledApp AppIn(string directory, string identity, string executableName = primaryName) => new()
         {
             Name = displayName,
             InstallPath = directory,
-            ExePath = ExecutableIn(directory, primaryName),
+            ExePath = ExecutableIn(directory, executableName),
             IdentityKeys = { identity }
         };
 
@@ -418,12 +421,14 @@ internal static class InteractionChecks
         var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), settingsDirectory);
         var store = new SettingsStore(state);
         var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp> { AppIn(originalDirectory, stableIdentity) }) };
+        string originalSourceKey;
         using (var original = new MainViewModel(state, new RoutingManager(new ProcessRouter(new FakeBackend()), state), store, catalog))
         {
             await original.InitializeAsync();
             var row = original.FilteredApps.Single();
             await original.SetApplicationSelectedAsync(row, true);
             var group = original.ProcessGroups.Single();
+            originalSourceKey = group.SourceKey;
             group.Processes.Remove(group.Processes.Single(process => process.FileName == extraName));
             group.Processes.Add(new ProcessEntry { FullPath = externalExecutable });
             await original.SaveSettingsAsync();
@@ -432,10 +437,40 @@ internal static class InteractionChecks
         check(state.Settings.Routing.SelectedApplicationIdentities.TryGetValue(originalDirectory, out var identities) &&
               identities.Contains(stableIdentity, StringComparer.OrdinalIgnoreCase),
             "selecting an installed application saves its stable identity alongside the install directory");
+        check(state.Settings.Routing.SelectedApplicationExecutableNames.TryGetValue(originalDirectory, out var executableName) &&
+              string.Equals(executableName, primaryName, StringComparison.OrdinalIgnoreCase),
+            "selecting an installed application saves the basename of its registered primary executable");
 
         await WriteApplicationAsync(updatedDirectory);
+        await File.WriteAllTextAsync(ExecutableIn(updatedDirectory, replacementName), "different registered executable");
         await WriteApplicationAsync(otherDirectory);
         RemoveApplication(originalDirectory);
+
+        var rejected = new ApplicationState(root, state.ExecutablePath, Path.Combine(fixture, "rejected-settings"));
+        rejected.Settings.Routing.ApplicationDirectories.Add(originalDirectory);
+        rejected.Settings.Routing.ProcessGroups[originalSourceKey] = [ExecutableIn(originalDirectory, primaryName)];
+        rejected.Settings.Routing.SelectedApplicationIdentities[originalDirectory] = [stableIdentity];
+        rejected.Settings.Routing.SelectedApplicationExecutableNames[originalDirectory] = primaryName;
+        var rejectedStore = new SettingsStore(rejected);
+        await rejectedStore.SaveOrThrowAsync();
+        catalog.Discover = _ => Task.FromResult(new List<InstalledApp>
+        {
+            AppIn(updatedDirectory, stableIdentity, replacementName)
+        });
+        using (var changedExecutable = new MainViewModel(rejected,
+                   new RoutingManager(new ProcessRouter(new FakeBackend()), rejected), rejectedStore, catalog))
+        {
+            await changedExecutable.InitializeAsync();
+            check(!changedExecutable.FilteredApps.Single().IsSelected && changedExecutable.ProcessGroups.Count == 0,
+                "a matching identity cannot restore selection when the declared primary executable has changed names");
+        }
+        await rejectedStore.LoadAsync();
+        check(rejected.Settings.Routing.ApplicationDirectories.Count == 0 &&
+              rejected.Settings.Routing.ProcessGroups.Count == 0 &&
+              rejected.Settings.Routing.SelectedApplicationIdentities.Count == 0 &&
+              rejected.Settings.Routing.SelectedApplicationExecutableNames.Count == 0,
+            "a mismatched primary executable leaves no stale automatic rule once every original executable is missing");
+
         var reloaded = new ApplicationState(root, state.ExecutablePath, settingsDirectory);
         var reloadedStore = new SettingsStore(reloaded);
         await reloadedStore.LoadAsync();
@@ -471,10 +506,14 @@ internal static class InteractionChecks
               persisted.Settings.Routing.ProcessGroups.TryGetValue(relocated.SourceKey, out var savedPaths) &&
               savedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected) &&
               persisted.Settings.Routing.SelectedApplicationIdentities.Count == 1 &&
-              persisted.Settings.Routing.SelectedApplicationIdentities.ContainsKey(updatedDirectory),
-            "startup persists the relocated directory, paths, and identity without retaining the old rule");
+              persisted.Settings.Routing.SelectedApplicationIdentities.ContainsKey(updatedDirectory) &&
+              persisted.Settings.Routing.SelectedApplicationExecutableNames.Count == 1 &&
+              persisted.Settings.Routing.SelectedApplicationExecutableNames.TryGetValue(updatedDirectory, out var savedName) &&
+              string.Equals(savedName, primaryName, StringComparison.OrdinalIgnoreCase),
+            "startup persists the relocated directory, paths, identity, and primary executable name without retaining the old rule");
 
         await WriteApplicationAsync(nextDirectory);
+        File.Delete(ExecutableIn(updatedDirectory, replacementName));
         RemoveApplication(updatedDirectory);
         currentDirectory = nextDirectory;
         await reopened.RefreshAppsCommand.ExecuteAsync(null);
@@ -502,10 +541,14 @@ internal static class InteractionChecks
 
         var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), Path.Combine(fixture, "settings"));
         var store = new SettingsStore(state);
-        state.Settings.Routing.ApplicationDirectories.Add(oldPath);
-        state.Settings.Routing.ProcessGroups[$"app|{oldPath}"] = [Path.Combine(oldPath, executableName)];
-        await store.SaveOrThrowAsync();
-        await store.LoadAsync();
+        async Task RestoreLegacyFixtureAsync()
+        {
+            state.Settings.Routing.ApplicationDirectories = [oldPath];
+            state.Settings.Routing.ProcessGroups[$"app|{oldPath}"] = [Path.Combine(oldPath, executableName)];
+            await store.SaveOrThrowAsync();
+            await store.LoadAsync();
+        }
+        await RestoreLegacyFixtureAsync();
 
         InstalledApp Discover(string path) => new()
         {
@@ -522,11 +565,14 @@ internal static class InteractionChecks
                    store, catalog))
         {
             await ambiguous.InitializeAsync();
-            check(ambiguous.FilteredApps.Count == 2 && ambiguous.FilteredApps.All(row => !row.IsSelected) &&
-                  state.Settings.Routing.ApplicationDirectories.SequenceEqual([oldPath]),
-                "a legacy path-only rule stays saved when two versioned folders match its registered executable");
+            check(ambiguous.FilteredApps.Count == 2 && ambiguous.FilteredApps.All(row => !row.IsSelected),
+                "neither versioned folder is selected when a legacy path-only rule matches two registered executables");
         }
+        await store.LoadAsync();
+        check(state.Settings.Routing.ApplicationDirectories.Count == 0 && state.Settings.Routing.ProcessGroups.Count == 0,
+            "an ambiguous legacy rule is removed when its original executable is gone");
 
+        await RestoreLegacyFixtureAsync();
         catalog.Discover = _ => Task.FromResult(new List<InstalledApp> { Discover(newPath) });
         using var relocated = new MainViewModel(state, new RoutingManager(new ProcessRouter(new FakeBackend()), state),
             store, catalog);
@@ -536,6 +582,143 @@ internal static class InteractionChecks
               row.Executables.Select(process => process.FullPath).SequenceEqual([newExecutable]) &&
               state.Settings.Routing.ApplicationDirectories.SequenceEqual([newPath]),
             "a legacy path-only rule recovers a unique versioned sibling without adding an unselected executable");
+    }
+
+    private static async Task CheckStaleApplicationRulesAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Path.Combine(root, "stale-application-rules");
+        var survivingDirectory = Path.Combine(fixture, "installed");
+        var removedDirectory = Path.Combine(fixture, "removed");
+        var survivingExecutable = Path.Combine(survivingDirectory, "primary.exe");
+        var removedSibling = Path.Combine(survivingDirectory, "removed-sibling.exe");
+        var removedExecutable = Path.Combine(removedDirectory, "gone.exe");
+        var manualExecutable = Path.Combine(fixture, "manual.exe");
+        var manualTarget = $"file|{manualExecutable}";
+        const string survivingIdentity = "appx|TestPublisher.Installed|Main";
+        Directory.CreateDirectory(survivingDirectory);
+        await File.WriteAllTextAsync(survivingExecutable, "test executable");
+        await File.WriteAllTextAsync(manualExecutable, "unchecked manual executable");
+
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), Path.Combine(fixture, "settings"));
+        var store = new SettingsStore(state);
+        var survivingGroup = $"app|{survivingDirectory}";
+        var removedGroup = $"app|{removedDirectory}";
+        state.Settings.Routing.ApplicationDirectories = [survivingDirectory, removedDirectory];
+        state.Settings.Routing.ProcessGroups[survivingGroup] = [survivingExecutable, removedSibling];
+        state.Settings.Routing.ProcessGroups[removedGroup] = [removedExecutable];
+        state.Settings.Routing.SelectedApplicationIdentities[survivingDirectory] = [survivingIdentity];
+        state.Settings.Routing.SelectedApplicationIdentities[removedDirectory] = ["appx|TestPublisher.Removed|Main"];
+        state.Settings.Routing.SelectedApplicationExecutableNames[survivingDirectory] = "primary.exe";
+        state.Settings.Routing.SelectedApplicationExecutableNames[removedDirectory] = "gone.exe";
+        state.Settings.Routing.ManualApplicationTargets[manualTarget] = null;
+        await store.SaveOrThrowAsync();
+
+        var catalog = new FakeDiscovery
+        {
+            Discover = _ => Task.FromResult(new List<InstalledApp>
+            {
+                new()
+                {
+                    Name = "Installed application",
+                    InstallPath = survivingDirectory,
+                    ExePath = survivingExecutable,
+                    IdentityKeys = { survivingIdentity }
+                }
+            })
+        };
+        using var viewModel = new MainViewModel(state, new RoutingManager(new ProcessRouter(new FakeBackend()), state),
+            store, catalog);
+        using var occupiedExecutable = File.Open(survivingExecutable, FileMode.Open, FileAccess.Read, FileShare.None);
+        await viewModel.InitializeAsync();
+        var survivingRow = viewModel.FilteredApps.Single(row => !row.IsManualEntry);
+        check(survivingRow.IsSelected &&
+              survivingRow.Executables.Select(process => process.FullPath).SequenceEqual([survivingExecutable]),
+            "startup keeps an exclusively opened executable and prunes its deleted sibling");
+
+        await store.LoadAsync();
+        var routing = state.Settings.Routing;
+        check(routing.ApplicationDirectories.SequenceEqual([survivingDirectory]) &&
+              routing.ProcessGroups.Count == 1 &&
+              routing.ProcessGroups.TryGetValue(survivingGroup, out var survivingPaths) &&
+              survivingPaths.SequenceEqual([survivingExecutable]) &&
+              routing.SelectedApplicationIdentities.Keys.SequenceEqual([survivingDirectory]) &&
+              routing.SelectedApplicationExecutableNames.Keys.SequenceEqual([survivingDirectory]),
+            "startup saves the surviving application paths and removes the absent app's stale rule and metadata");
+        check(routing.ManualApplicationTargets.ContainsKey(manualTarget) &&
+              viewModel.FilteredApps.Single(row => row.IsManualEntry) is { IsSelected: false } manualRow &&
+              manualRow.SourceKey == manualTarget,
+            "stale automatic application cleanup retains an unchecked manual target definition");
+    }
+
+    private static async Task CheckMissingManualTargetsAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Path.Combine(root, "missing-manual-targets");
+        var keptFolder = Path.Combine(fixture, "kept-empty-folder");
+        var keptFolderKey = $"directory|{keptFolder}";
+        var uncheckedFolder = Path.Combine(fixture, "unchecked-folder");
+        var uncheckedFile = Path.Combine(fixture, "unchecked.exe");
+        var selectedFile = Path.Combine(fixture, "selected.exe");
+        Directory.CreateDirectory(keptFolder);
+        Directory.CreateDirectory(uncheckedFolder);
+        await File.WriteAllTextAsync(uncheckedFile, "unchecked manual executable");
+        await File.WriteAllTextAsync(selectedFile, "checked manual executable");
+
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), Path.Combine(fixture, "settings"));
+        var store = new SettingsStore(state);
+        state.Settings.Routing.ManualApplicationTargets[keptFolderKey] = null;
+        state.Settings.Routing.ManualApplicationTargets[$"directory|{Path.Combine(fixture, "missing-folder")}"] = null;
+        state.Settings.Routing.ManualApplicationTargets[$"file|{Path.Combine(fixture, "missing.exe")}"] = null;
+        await store.SaveOrThrowAsync();
+
+        async Task<RoutingPreferences> ReadSavedRoutingAsync()
+        {
+            var saved = new ApplicationState(root, state.ExecutablePath, state.DataDirectory);
+            await new SettingsStore(saved).LoadAsync();
+            return saved.Settings.Routing;
+        }
+
+        var backend = new FakeBackend();
+        var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp>()) };
+        using var viewModel = new MainViewModel(state, new RoutingManager(new ProcessRouter(backend), state),
+            store, catalog);
+        await viewModel.InitializeAsync();
+        var savedAtStart = await ReadSavedRoutingAsync();
+        check(viewModel.FilteredApps.Single() is { IsSelected: false } keptRow &&
+              keptRow.SourceKey == keptFolderKey &&
+              savedAtStart.ManualApplicationTargets.Keys.SequenceEqual([keptFolderKey]),
+            "startup removes missing unchecked manual folders and files from the list and settings while keeping an existing empty folder");
+
+        await viewModel.AddApplicationDirectoryAsync(uncheckedFolder);
+        await viewModel.AddApplicationExecutableAsync(uncheckedFile);
+        await viewModel.AddApplicationExecutableAsync(selectedFile);
+        var selectedRow = viewModel.FilteredApps.Single(row => row.InstallPath == selectedFile);
+        await viewModel.SetApplicationSelectedAsync(selectedRow, true);
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+        check(backend.IsActive && backend.LastRequest?.ExecutablePaths.SequenceEqual([selectedFile]) == true,
+            "manual cleanup fixture starts routing with the checked executable");
+
+        Directory.Delete(uncheckedFolder);
+        File.Delete(uncheckedFile);
+        File.Delete(selectedFile);
+        await viewModel.RefreshAppsCommand.ExecuteAsync(null);
+        await viewModel.WaitForActiveOperationAsync();
+        var savedWhileRunning = await ReadSavedRoutingAsync();
+        check(viewModel.FilteredApps.Select(row => row.SourceKey).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                  .SetEquals([keptFolderKey, selectedRow.SourceKey]) &&
+              viewModel.FilteredApps.Single(row => row.SourceKey == selectedRow.SourceKey).IsSelected &&
+              savedWhileRunning.ManualApplicationTargets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                  .SetEquals([keptFolderKey, selectedRow.SourceKey]) &&
+              savedWhileRunning.ProcessGroups.TryGetValue(selectedRow.SourceKey, out var activePaths) &&
+              activePaths.SequenceEqual([selectedFile]) && backend.IsActive,
+            "refresh during routing removes missing unchecked manual targets and keeps the checked rule active");
+
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+        await viewModel.WaitForActiveOperationAsync();
+        var savedAfterStop = await ReadSavedRoutingAsync();
+        check(!backend.IsActive && viewModel.FilteredApps.Single().SourceKey == keptFolderKey &&
+              savedAfterStop.ManualApplicationTargets.Keys.SequenceEqual([keptFolderKey]) &&
+              savedAfterStop.ProcessGroups.Count == 0,
+            "stopping routing cleans the checked manual target that went missing and keeps the existing empty folder");
     }
 }
 

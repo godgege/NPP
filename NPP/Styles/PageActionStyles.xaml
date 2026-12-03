@@ -10,6 +10,12 @@
                     <SolidColorBrush x:Key="HomeAccentBrush" Color="#6556D9" />
                     <SolidColorBrush x:Key="HomeAccentStrongBrush" Color="#5546CC" />
                     <SolidColorBrush x:Key="HomeAccentSoftBrush" Color="#F0EEFC" />
+                    <SolidColorBrush x:Key="HomeRunningButtonBackground" Color="#107544" />
+                    <SolidColorBrush x:Key="HomeRunningButtonBackgroundPointerOver" Color="#14804C" />
+                    <SolidColorBrush x:Key="HomeRunningButtonBackgroundPressed" Color="#0B552F" />
+                    <SolidColorBrush x:Key="HomeRunningButtonForeground" Color="White" />
+                    <SolidColorBrush x:Key="HomeRunningButtonForegroundPointerOver" Color="White" />
+                    <SolidColorBrush x:Key="HomeRunningButtonForegroundPressed" Color="White" />
 
                     <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#6556D9" />
                     <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#5546CC" />
@@ -35,6 +41,12 @@
                     <SolidColorBrush x:Key="HomeAccentBrush" Color="#9A8FFF" />
                     <SolidColorBrush x:Key="HomeAccentStrongBrush" Color="#7264E7" />
                     <SolidColorBrush x:Key="HomeAccentSoftBrush" Color="#302D4A" />
+                    <SolidColorBrush x:Key="HomeRunningButtonBackground" Color="#197D4A" />
+                    <SolidColorBrush x:Key="HomeRunningButtonBackgroundPointerOver" Color="#18854E" />
+                    <SolidColorBrush x:Key="HomeRunningButtonBackgroundPressed" Color="#115F38" />
+                    <SolidColorBrush x:Key="HomeRunningButtonForeground" Color="White" />
+                    <SolidColorBrush x:Key="HomeRunningButtonForegroundPointerOver" Color="White" />
+                    <SolidColorBrush x:Key="HomeRunningButtonForegroundPressed" Color="White" />
 
                     <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#7264E7" />
                     <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#8377EF" />
@@ -49,6 +61,14 @@
                     <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
                     <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
                     <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <StaticResource x:Key="HomeRunningButtonBackground" ResourceKey="SystemColorHighlightColorBrush" />
+                    <StaticResource x:Key="HomeRunningButtonBackgroundPointerOver" ResourceKey="SystemColorButtonFaceColorBrush" />
+                    <StaticResource x:Key="HomeRunningButtonBackgroundPressed" ResourceKey="SystemColorButtonTextColorBrush" />
+                    <StaticResource x:Key="HomeRunningButtonForeground" ResourceKey="SystemColorHighlightTextColorBrush" />
+                    <StaticResource x:Key="HomeRunningButtonForegroundPointerOver" ResourceKey="SystemColorButtonTextColorBrush" />
+                    <StaticResource x:Key="HomeRunningButtonForegroundPressed" ResourceKey="SystemColorButtonFaceColorBrush" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <Style x:Key="HomeActionButtonStyle" TargetType="Button">
@@ -144,6 +164,60 @@
                 <Setter Property="Background" Value="{ThemeResource HomeAccentStrongBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource HomeAccentStrongBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
+            </Style>
+
+            <Style x:Key="HomeRunningActionButtonStyle"
+                   TargetType="Button"
+                   BasedOn="{StaticResource HomePrimaryActionButtonStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource HomeRunningButtonForeground}" />
+                <Setter Property="Background" Value="{ThemeResource HomeRunningButtonBackground}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource HomeRunningButtonBackground}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter x:Name="ContentPresenter"
+                                              AutomationProperties.AccessibilityView="Raw"
+                                              Background="{TemplateBinding Background}"
+                                              BackgroundSizing="{TemplateBinding BackgroundSizing}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              BorderBrush="{TemplateBinding BorderBrush}"
+                                              BorderThickness="{TemplateBinding BorderThickness}"
+                                              CornerRadius="{TemplateBinding CornerRadius}"
+                                              Content="{TemplateBinding Content}"
+                                              Padding="{TemplateBinding Padding}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <ContentPresenter.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.083" />
+                                </ContentPresenter.BackgroundTransition>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource HomeRunningButtonBackgroundPointerOver}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource HomeRunningButtonForegroundPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource HomeRunningButtonBackgroundPressed}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource HomeRunningButtonForegroundPressed}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Background" Value="{ThemeResource AccentButtonBackgroundDisabled}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource AccentButtonForegroundDisabled}" />
+                                                <Setter Target="ContentPresenter.BorderBrush" Value="{ThemeResource AccentButtonBorderBrushDisabled}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </ContentPresenter>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
 </ResourceDictionary>

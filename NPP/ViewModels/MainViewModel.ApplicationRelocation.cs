@@ -1,3 +1,4 @@
+using System.Security;
 using System.Text.RegularExpressions;
 using NPP.Models;
 
@@ -5,6 +6,129 @@ namespace NPP.ViewModels;
 
 public partial class MainViewModel
 {
+    private static ApplicationRuleChanges ReconcileApplicationRules(
+        IReadOnlyList<InstalledApp> apps, HomeInitializationSnapshot snapshot, bool includeInstalledApps = true,
+        CancellationToken token = default)
+    {
+        var removed = FindMissingManualTargets(snapshot, token);
+        if (!includeInstalledApps)
+            return new ApplicationRuleChanges([], removed, new(StringComparer.OrdinalIgnoreCase));
+
+        var relocations = FindRelocatedApplications(apps, snapshot, token);
+        var movedSourceKeys = relocations.Select(relocation => CreateAppSourceKey(relocation.OldPath))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var retained = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (sourceKey, paths) in snapshot.SavedGroups)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!sourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase) ||
+                movedSourceKeys.Contains(sourceKey))
+                continue;
+
+            var remaining = new List<string>(paths.Count);
+            foreach (var path in paths)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!IsDefinitelyMissing(path))
+                    remaining.Add(path);
+            }
+            if (remaining.Count == 0)
+                removed.Add(sourceKey);
+            else if (remaining.Count < paths.Count)
+                retained.Add(sourceKey, remaining);
+        }
+
+        // Older records can represent a checked installation with only its directory.
+        foreach (var path in snapshot.SavedPaths)
+        {
+            token.ThrowIfCancellationRequested();
+            var sourceKey = CreateAppSourceKey(path);
+            if (!movedSourceKeys.Contains(sourceKey) && !snapshot.SavedGroups.ContainsKey(sourceKey) &&
+                IsDefinitelyMissing(path, directory: true))
+                removed.Add(sourceKey);
+        }
+
+        return new ApplicationRuleChanges(relocations, removed, retained);
+    }
+
+    private static HashSet<string> FindMissingManualTargets(HomeInitializationSnapshot snapshot, CancellationToken token)
+    {
+        var removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (sourceKey, fixedExecutables) in snapshot.ManualTargets)
+        {
+            token.ThrowIfCancellationRequested();
+            var (kind, path) = GetTargetLocation(sourceKey);
+            if (!IsDefinitelyMissing(path, directory: kind == ApplicationTargetKind.Directory))
+                continue;
+
+            // Older hand-picked folder rules can include an EXE outside the folder.
+            // Keep those usable paths even if the original folder has gone away.
+            if (kind == ApplicationTargetKind.Directory &&
+                (fixedExecutables?.Any(exe => !IsDefinitelyMissing(exe)) == true ||
+                 snapshot.SavedGroups.GetValueOrDefault(sourceKey)?.Any(exe => !IsDefinitelyMissing(exe)) == true))
+                continue;
+
+            removed.Add(sourceKey);
+        }
+        return removed;
+    }
+
+    private static bool IsDefinitelyMissing(string path, bool directory = false)
+    {
+        if (!Path.IsPathFullyQualified(path))
+            return true;
+
+        try
+        {
+            return File.GetAttributes(path).HasFlag(FileAttributes.Directory) != directory;
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException or
+                                               ArgumentException or NotSupportedException)
+        {
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            // Access and sharing failures do not establish that a file is gone.
+            return false;
+        }
+    }
+
+    private void ApplyApplicationRuleChanges(ApplicationRuleChanges changes)
+    {
+        ApplyRelocatedApplications(changes.Relocations);
+        if (changes.RemovedSourceKeys.Count == 0 && changes.RetainedPaths.Count == 0)
+            return;
+
+        var routing = _appState.Settings.Routing;
+        var savedGroups = CopySavedGroups(routing.ProcessGroups);
+        foreach (var sourceKey in changes.RemovedSourceKeys)
+        {
+            savedGroups.Remove(sourceKey);
+            routing.ManualApplicationTargets.Remove(sourceKey);
+        }
+        foreach (var (sourceKey, paths) in changes.RetainedPaths)
+            savedGroups[sourceKey] = paths;
+        routing.ProcessGroups = savedGroups;
+
+        _explicitlyRemovedSourceKeys.UnionWith(changes.RemovedSourceKeys);
+        foreach (var app in _allApps.Where(app => changes.RemovedSourceKeys.Contains(CreateAppSourceKey(app.InstallPath))))
+            app.IsSelected = false;
+
+        foreach (var group in ProcessGroups.ToArray())
+        {
+            if (changes.RemovedSourceKeys.Contains(group.SourceKey))
+                ProcessGroups.Remove(group);
+            else if (changes.RetainedPaths.TryGetValue(group.SourceKey, out var paths))
+            {
+                var remaining = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                group.Processes.ReplaceAll(group.Processes
+                    .Where(process => remaining.Contains(process.FullPath)).ToList());
+            }
+        }
+    }
+
     private static List<RelocatedApplication> FindRelocatedApplications(
         IReadOnlyList<InstalledApp> apps,
         HomeInitializationSnapshot snapshot,
@@ -34,11 +158,18 @@ public partial class MainViewModel
                 continue;
 
             var (oldPath, app) = match.Single();
-            var group = new ProcessGroup { SourceKey = CreateAppSourceKey(app.InstallPath), GroupName = app.Name };
             var oldExecutables = snapshot.SavedGroups.GetValueOrDefault(CreateAppSourceKey(oldPath));
-            RestoreRelocatedExecutables(group, oldPath, app.InstallPath, oldExecutables, cancellationToken);
+            var declaredExecutable = GetDeclaredExecutablePath(app);
+            var executableName = GetExpectedExecutableName(oldPath, oldExecutables,
+                snapshot.ApplicationExecutableNames.GetValueOrDefault(oldPath), declaredExecutable);
+            if (executableName == null)
+                continue;
+
+            var group = new ProcessGroup { SourceKey = CreateAppSourceKey(app.InstallPath), GroupName = app.Name };
+            RestoreRelocatedExecutables(group, oldPath, app.InstallPath, oldExecutables,
+                executableName, declaredExecutable, cancellationToken);
             if (group.Processes.Count > 0)
-                result.Add(new RelocatedApplication(oldPath, app, group));
+                result.Add(new RelocatedApplication(oldPath, app, group, executableName));
         }
         return result;
     }
@@ -76,7 +207,7 @@ public partial class MainViewModel
 
         var executableNames = executables.Where(path => IsWithinInstallPath(oldPath, path))
             .Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var candidates = apps.Where(app => app.ExePath is { } exe &&
+        var candidates = apps.Where(app => GetDeclaredExecutablePath(app) is { } exe &&
             executableNames.Contains(Path.GetFileName(exe)) &&
             string.Equals(oldParent, Path.GetDirectoryName(NormalizePath(app.InstallPath)), StringComparison.OrdinalIgnoreCase) &&
             string.Equals(pattern, Regex.Replace(Path.GetFileName(NormalizePath(app.InstallPath)), versionPattern, "#"),
@@ -84,19 +215,49 @@ public partial class MainViewModel
         return candidates.Length == 1 ? candidates[0] : null;
     }
 
-    private static void RestoreRelocatedExecutables(
-        ProcessGroup group, string oldRoot, string newRoot, IReadOnlyList<string>? oldPaths, CancellationToken token)
+    private static string? GetDeclaredExecutablePath(InstalledApp app) =>
+        app.ExePath is { } path &&
+        Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
+        IsWithinInstallPath(NormalizePath(app.InstallPath), path) ? path : null;
+
+    private static string? GetExpectedExecutableName(string oldRoot, IReadOnlyList<string>? oldPaths,
+        string? savedName, string? declaredExecutable)
+    {
+        var currentName = Path.GetFileName(declaredExecutable);
+        if (savedName != null)
+            return currentName == null || savedName.Equals(currentName, StringComparison.OrdinalIgnoreCase)
+                ? savedName : null;
+
+        // Earlier profiles stored the selected paths, but not the app's registered EXE.
+        return currentName != null && oldPaths?.Any(path =>
+            IsWithinInstallPath(oldRoot, path) &&
+            currentName.Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) == true
+            ? currentName : null;
+    }
+
+    private static void RestoreRelocatedExecutables(ProcessGroup group, string oldRoot, string newRoot,
+        IReadOnlyList<string>? oldPaths, string executableName, string? declaredExecutable, CancellationToken token)
     {
         var newPaths = EnumerateExesSafe(newRoot, recursive: true, token)
             .DistinctBy(NormalizePath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(NormalizePath, StringComparer.OrdinalIgnoreCase);
+        var byName = newPaths.Values.ToLookup(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
+        if (declaredExecutable != null)
+        {
+            if (!newPaths.ContainsKey(NormalizePath(declaredExecutable)))
+                return;
+        }
+        else if (byName[executableName].Take(2).Count() != 1)
+        {
+            return;
+        }
+
         if (oldPaths == null)
         {
             RestorePathsInto(newPaths.Values, group);
             return;
         }
 
-        var byName = newPaths.Values.ToLookup(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
         var mapped = new List<string>();
         var recoveredFromInstall = false;
         foreach (var path in oldPaths)
@@ -137,7 +298,7 @@ public partial class MainViewModel
 
     private void ApplyRelocatedApplications(IEnumerable<RelocatedApplication> relocations)
     {
-        var identities = _appState.Settings.Routing.SelectedApplicationIdentities;
+        var routing = _appState.Settings.Routing;
         foreach (var relocation in relocations)
         {
             var oldKey = CreateAppSourceKey(relocation.OldPath);
@@ -149,12 +310,21 @@ public partial class MainViewModel
             _explicitlyRemovedSourceKeys.Add(oldKey);
             _explicitlyRemovedSourceKeys.Remove(relocation.Group.SourceKey);
             var newPath = NormalizePath(relocation.App.InstallPath);
-            if (identities.TryGetValue(relocation.OldPath, out var oldIdentities))
-                identities[newPath] = [.. oldIdentities];
+            if (routing.SelectedApplicationIdentities.TryGetValue(relocation.OldPath, out var oldIdentities))
+                routing.SelectedApplicationIdentities[newPath] = [.. oldIdentities];
+            routing.SelectedApplicationExecutableNames[newPath] = relocation.ExecutableName;
             relocation.App.IsSelected = true;
             ProcessGroups.Add(relocation.Group);
         }
     }
 
-    private sealed record RelocatedApplication(string OldPath, InstalledApp App, ProcessGroup Group);
+    private sealed record RelocatedApplication(string OldPath, InstalledApp App, ProcessGroup Group, string ExecutableName);
+
+    private sealed record ApplicationRuleChanges(
+        List<RelocatedApplication> Relocations,
+        HashSet<string> RemovedSourceKeys,
+        Dictionary<string, List<string>> RetainedPaths)
+    {
+        public bool HasChanges => Relocations.Count > 0 || RemovedSourceKeys.Count > 0 || RetainedPaths.Count > 0;
+    }
 }

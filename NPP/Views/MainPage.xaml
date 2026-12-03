@@ -217,6 +217,7 @@
                     <Button x:Name="RoutingStartStopButton"
                                 Height="36" MinHeight="36" MinWidth="104" Padding="12,0"
                                 VerticalAlignment="Center"
+                                Loaded="RoutingStartStopButton_Loaded"
                                 AutomationProperties.Name="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                 Command="{x:Bind ViewModel.StartStopCommand}"

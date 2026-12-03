@@ -37,6 +37,7 @@ public sealed class AppSettings
         Routing.ProxyPort = string.IsNullOrWhiteSpace(Routing.ProxyPort) ? "10808" : Routing.ProxyPort.Trim();
         Routing.ApplicationDirectories = NormalizeSelectionPaths(Routing.ApplicationDirectories ?? []);
         Routing.SelectedApplicationIdentities = NormalizeApplicationIdentities(Routing.SelectedApplicationIdentities);
+        Routing.SelectedApplicationExecutableNames = NormalizeApplicationExecutableNames(Routing.SelectedApplicationExecutableNames);
         var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, paths) in Routing.ProcessGroups ?? [])
         {
@@ -66,6 +67,30 @@ public sealed class AppSettings
             if (merged.Count > 0) identities[path] = merged;
         }
         return identities;
+    }
+
+    private static Dictionary<string, string> NormalizeApplicationExecutableNames(
+        Dictionary<string, string>? savedExecutableNames)
+    {
+        var executableNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var conflictingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (installDirectory, executableName) in savedExecutableNames ?? [])
+        {
+            var path = NormalizeAbsoluteApplicationPath(installDirectory.Trim());
+            if (path is null || conflictingPaths.Contains(path) || executableName is null ||
+                executableName.Length <= ".exe".Length ||
+                !executableName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                executableName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                continue;
+
+            if (executableNames.TryAdd(path, executableName) ||
+                executableNames[path].Equals(executableName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            executableNames.Remove(path);
+            conflictingPaths.Add(path);
+        }
+        return executableNames;
     }
 
     private static Dictionary<string, List<string>?> NormalizeManualApplicationTargets(
