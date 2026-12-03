@@ -5,6 +5,8 @@ namespace NPP.Models;
 
 public sealed record ApplicationVersion(string Version, string? BuildNumber)
 {
+    public string CompactText => BuildNumber is null ? Version : $"{Version}+{BuildNumber}";
+
     public static ApplicationVersion FromAssembly(Assembly? assembly)
     {
         var informationalVersion = assembly?

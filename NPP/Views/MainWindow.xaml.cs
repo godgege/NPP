@@ -49,6 +49,8 @@ public sealed partial class MainWindow : Window
     private int _navigationVersion;
     private bool _clientWasReady;
 
+    public string TitleBarVersionText { get; } = ApplicationVersion.FromAssembly(typeof(MainWindow).Assembly).CompactText;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -302,8 +304,7 @@ public sealed partial class MainWindow : Window
 
         _ = _connectivity.CheckHomeAsync(_mainViewModel.ProxyHost, _mainViewModel.ProxyPort, startup: true);
         // 内置节点和应用分流独立启动。分流规则可以在节点的 SOCKS5 端口就绪之前安装。
-        // First-use downloads belong to the client tab; startup only reuses an installed client.
-        var nodeStartup = settings.Nodes.AutoStart && App.Services.GetRequiredService<V2rayNUpdateService>().InstalledVersion is not null
+        var nodeStartup = settings.Nodes.AutoStart
             ? StartEmbeddedClientAsync()
             : Task.CompletedTask;
         await _homeInitializationTask;
@@ -323,6 +324,7 @@ public sealed partial class MainWindow : Window
         {
             await _embeddedClient.EnsureStartedAsync(WindowNative.GetWindowHandle(this));
         }
+        catch (OperationCanceledException) { }
         catch (Exception exception)
         {
             if (_exitInProgress)

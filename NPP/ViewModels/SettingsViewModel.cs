@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NPP.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,6 +19,7 @@ public partial class SettingsViewModel : ObservableObject
     private int _saveVersion;
 
     public VelopackUpdateService UpdateService { get; }
+    public string UserDataDirectory => _appState.DataDirectory;
 
     public SettingsViewModel(
         ApplicationState appState,
@@ -127,6 +129,24 @@ public partial class SettingsViewModel : ObservableObject
 
     [RelayCommand]
     private void CancelUpdate() => UpdateService.CancelDownload();
+
+    [RelayCommand]
+    private async Task OpenUserDataDirectoryAsync()
+    {
+        try
+        {
+            await Task.Run(() =>
+            {
+                Directory.CreateDirectory(UserDataDirectory);
+                using var process = Process.Start(new ProcessStartInfo(UserDataDirectory) { UseShellExecute = true });
+            });
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Warning(exception, "Unable to open NPP user data directory {Path}", UserDataDirectory);
+            App.MainWindow.ShowNotification($"无法打开数据目录：{exception.Message}", isInfo: false);
+        }
+    }
 
     private void ApplySetting(Action apply)
     {

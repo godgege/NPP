@@ -41,6 +41,10 @@
                                FontWeight="SemiBold"
                                Foreground="#172033"
                                VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind TitleBarVersionText}"
+                               FontSize="12"
+                               Foreground="#5F6D80"
+                               VerticalAlignment="Center" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Margin="24,0,0,0" Orientation="Horizontal">

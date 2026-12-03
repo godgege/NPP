@@ -5,6 +5,8 @@ Build NPP and create installers and update packages.
 .\scripts\build.ps1
 .EXAMPLE
 .\scripts\build.ps1 -Version 1.1.11
+.EXAMPLE
+.\scripts\build.ps1 -V2rayNArchivePath D:\Downloads\v2rayN-windows-64-desktop-aot.zip
 #>
 param (
     [ValidateSet('Debug', 'Release')]
@@ -23,6 +25,8 @@ param (
     [string] $Channel = 'stable',
 
     [string] $PreviousReleaseRepositoryUrl = '',
+
+    [string] $V2rayNArchivePath = '',
 
     [switch] $PreviousReleaseIsPrerelease
 )
@@ -576,6 +580,9 @@ function Remove-FileWithRetry {
 }
 
 $buildLease = $null
+if (-not [string]::IsNullOrWhiteSpace($V2rayNArchivePath)) {
+    $V2rayNArchivePath = (Resolve-Path -LiteralPath $V2rayNArchivePath).ProviderPath
+}
 Push-Location $repositoryRoot
 
 try {
@@ -587,6 +594,11 @@ try {
     $buildInfo = New-BuildInfo -Version $Version -RequestedNumber $BuildNumber
     $Version = $buildInfo.PackageVersion
     Write-Host "Building NPP $Version (Build $($buildInfo.Number))..."
+
+    $nodeResourceRoot = Join-Path $repositoryRoot 'NPP.Nodes\V2rayN'
+    & (Join-Path $nodeResourceRoot 'prepare.ps1') -ArchivePath $V2rayNArchivePath
+    $v2rayNMetadata = Get-Content -Raw -LiteralPath (Join-Path $nodeResourceRoot 'v2rayN.package.json') | ConvertFrom-Json
+
     $outputPath = New-BuildOutputDirectory -BuildVersion $buildInfo.InformationalVersion
     $stagingPath = Get-RepositoryChildPath -Path (Join-Path $outputPath 'NPP')
     Assert-PackageDirectories -PackPath $stagingPath -OutputPath $outputPath
@@ -683,13 +695,23 @@ try {
         (Join-Path $stagingPath 'Redirector.bin'),
         (Join-Path $stagingPath 'nfapi.dll'),
         (Join-Path $nativeBinPath 'nfdriver.sys'),
-        (Join-Path $stagingPath 'clients\v2rayN\package.json'),
-        (Join-Path $stagingPath 'clients\v2rayN\LICENSE'),
         (Join-Path $stagingPath 'NPP.ico')
     )) {
         if (-Not (Test-Path -LiteralPath $stagedFile -PathType Leaf)) {
             throw "NPP staging verification failed: $stagedFile"
         }
+    }
+
+    $stagedV2rayN = Join-Path $stagingPath 'clients\v2rayN'
+    foreach ($requiredFile in @('package.json', 'LICENSE') + @($v2rayNMetadata.requiredFiles)) {
+        $stagedFile = Join-Path $stagedV2rayN $requiredFile
+        if (-not (Test-Path -LiteralPath $stagedFile -PathType Leaf) -or
+            (Get-Item -LiteralPath $stagedFile).Length -eq 0) {
+            throw "NPP staging verification failed: bundled v2rayN resource is missing or empty: $stagedFile"
+        }
+    }
+    if (Get-ChildItem -LiteralPath $stagedV2rayN -Filter 'gui*' -Force) {
+        throw "NPP staging verification failed: bundled v2rayN contains GUI user data: $stagedV2rayN"
     }
 
     $runtimeConfig = Get-Content -Raw -LiteralPath (Join-Path $stagingPath 'NPP.runtimeconfig.json') | ConvertFrom-Json

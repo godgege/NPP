@@ -1,6 +1,8 @@
 param (
     [Parameter()]
-    [string] $ArchivePath = ''
+    [string] $ArchivePath = '',
+
+    [switch] $ValidateOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,12 +12,44 @@ $metadataPath = Join-Path $resourceRoot 'v2rayN.package.json'
 $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json
 $markerPath = Join-Path $packagePath 'package.json'
 
-if ([string]::IsNullOrWhiteSpace($ArchivePath) -and (Test-Path -LiteralPath $markerPath)) {
-    $installed = Get-Content -Raw -LiteralPath $markerPath | ConvertFrom-Json
-    $missing = @($metadata.requiredFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $packagePath $_) -PathType Leaf) })
-    if ($installed.sha256 -eq $metadata.sha256 -and $missing.Count -eq 0) {
+function Get-PreparedResourceIssue {
+    if (-not (Test-Path -LiteralPath $packagePath -PathType Container)) {
+        return 'the resource directory is missing'
+    }
+    if (((Get-Item -Force -LiteralPath $packagePath).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        return 'the resource directory is a reparse point'
+    }
+    if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+        return 'the local package metadata is missing'
+    }
+
+    try {
+        $installed = Get-Content -Raw -LiteralPath $markerPath | ConvertFrom-Json
+    }
+    catch {
+        return 'the local package metadata is unreadable'
+    }
+    if ($installed.version -ne $metadata.version -or $installed.sha256 -ne $metadata.sha256) {
+        return 'the local package metadata does not match the pinned version and archive SHA256'
+    }
+
+    foreach ($requiredFile in $metadata.requiredFiles) {
+        $path = Join-Path $packagePath $requiredFile
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+            (Get-Item -LiteralPath $path).Length -eq 0) {
+            return "the resource is missing or empty: $requiredFile"
+        }
+    }
+}
+
+if ($ValidateOnly -or [string]::IsNullOrWhiteSpace($ArchivePath)) {
+    $issue = Get-PreparedResourceIssue
+    if ([string]::IsNullOrEmpty($issue)) {
         Write-Host "v2rayN $($metadata.version) resources are ready: $packagePath"
         return
+    }
+    if ($ValidateOnly) {
+        throw "v2rayN $($metadata.version) is not ready for publishing because $issue. Run NPP.Nodes\V2rayN\prepare.ps1 first, or use scripts\build.ps1 to prepare and package it."
     }
 }
 

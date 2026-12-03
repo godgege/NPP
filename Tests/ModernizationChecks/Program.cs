@@ -24,10 +24,11 @@ async Task Reject<T>(Func<Task> action, string message) where T : Exception
 
 var numberedVersion = ApplicationVersion.Parse("1.1.10+123");
 Check(numberedVersion.Version == "1.1.10" && numberedVersion.BuildNumber == "123" &&
-      numberedVersion.Format() == "1.1.10（Build 123）",
+      numberedVersion.Format() == "1.1.10（Build 123）" && numberedVersion.CompactText == "1.1.10+123",
     "build identity is visible without changing the release version");
 var retryVersion = ApplicationVersion.Parse("1.2.0-rc.1+456.2");
-Check(retryVersion.Version == "1.2.0-rc.1" && retryVersion.BuildNumber == "456.2",
+Check(retryVersion.Version == "1.2.0-rc.1" && retryVersion.BuildNumber == "456.2" &&
+      retryVersion.CompactText == "1.2.0-rc.1+456.2",
     "build retries preserve the release identity");
 Check(ApplicationVersion.Parse("1.1.10+build.123") == numberedVersion &&
       ApplicationVersion.Parse("1.2.0-rc.1+vendor.build.456.2") == retryVersion,
@@ -35,6 +36,7 @@ Check(ApplicationVersion.Parse("1.1.10+build.123") == numberedVersion &&
 Check(numberedVersion.Format("1.2.0") == "1.2.0（Build 123）",
     "installed package version and application build identity are displayed together");
 Check(ApplicationVersion.Parse("1.1.10").Format() == "1.1.10" &&
+      ApplicationVersion.Parse("1.1.10").CompactText == "1.1.10" &&
       ApplicationVersion.Parse("1.1.10+abcdef").BuildNumber is null &&
       ApplicationVersion.Parse("1.1.10+123.abcdef").BuildNumber is null &&
       ApplicationVersion.Parse("1.1.10-build.7").BuildNumber is null,

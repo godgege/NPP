@@ -10,17 +10,14 @@ namespace NPP.Views;
 public sealed partial class V2rayNPage : Page
 {
     private readonly EmbeddedV2rayNService _client;
-    private readonly V2rayNUpdateService _updates;
     private bool _active;
     private bool _settingsOpen;
-    private bool _startAttempted;
     private Task? _startupTask;
 
     public V2rayNPage()
     {
         InitializeComponent();
         _client = App.Services.GetRequiredService<EmbeddedV2rayNService>();
-        _updates = App.Services.GetRequiredService<V2rayNUpdateService>();
     }
 
     private void Page_Loaded(object sender, RoutedEventArgs args)
@@ -43,12 +40,9 @@ public sealed partial class V2rayNPage : Page
 
     private async Task StartClientCoreAsync()
     {
-        _startAttempted = true;
         try
         {
             await _client.EnsureStartedAsync(WindowNative.GetWindowHandle(App.MainWindow));
-            if (_client.IsReady)
-                _startAttempted = false;
         }
         catch { /* The service exposes a logged, actionable error in this page. */ }
         if (_active)
@@ -59,23 +53,16 @@ public sealed partial class V2rayNPage : Page
 
     private void UpdateState()
     {
-        var installed = _updates.InstalledVersion;
         var busy = _client.IsStarting || _client.IsStopping;
         ClientStatus.Text = _client.StatusText;
         ClientDescription.Text = _client.IsStopping ? "正在停止客户端及其代理核心，请稍候。"
-            : _client.IsDownloading ? "下载完成后将自动启动客户端，可以取消后稍后重试。"
-            : _client.IsStarting ? "正在启动独立客户端，请稍候。"
-            : installed is null ? "首次启动会下载客户端，完成后在此管理节点和订阅。"
-            : "客户端已下载。点击启动后，在此管理节点和订阅。";
+            : _client.IsStarting ? "正在准备并启动内置客户端，请稍候。"
+            : "v2rayN 随 NPP 提供。启动后可在这里管理节点和订阅。";
         ClientPlaceholderIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
-        StartupProgress.IsActive = busy && !_client.IsDownloading;
-        StartupProgress.Visibility = StartupProgress.IsActive ? Visibility.Visible : Visibility.Collapsed;
-        DownloadProgress.Visibility = _client.IsDownloading ? Visibility.Visible : Visibility.Collapsed;
-        DownloadProgress.IsIndeterminate = _client.DownloadPercentage is null;
-        DownloadProgress.Value = _client.DownloadPercentage ?? 0;
-        CancelDownloadButton.Visibility = _client.IsStarting ? Visibility.Visible : Visibility.Collapsed;
-        CancelDownloadButton.Content = _client.IsDownloading ? "取消下载" : "取消启动";
-        StartClientButton.Content = _startAttempted ? "重试启动" : "启动 v2rayN";
+        StartupProgress.IsActive = busy;
+        StartupProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        CancelStartupButton.Visibility = _client.IsStarting && !_client.IsStopping ? Visibility.Visible : Visibility.Collapsed;
+        StartClientButton.Content = _client.CanRetryStartup ? "重试启动" : "启动 v2rayN";
         StartClientButton.Visibility = !_client.IsReady && !busy ? Visibility.Visible : Visibility.Collapsed;
         StartClientButton.IsEnabled = !_client.ShutdownToken.IsCancellationRequested;
         StatusPanel.Visibility = _client.IsReady ? Visibility.Collapsed : Visibility.Visible;
@@ -84,7 +71,7 @@ public sealed partial class V2rayNPage : Page
 
     private void StartClientButton_Click(object sender, RoutedEventArgs args) => _ = StartClientAsync();
 
-    private async void CancelDownloadButton_Click(object sender, RoutedEventArgs args) => await _client.CancelStartupAsync();
+    private async void CancelStartupButton_Click(object sender, RoutedEventArgs args) => await _client.CancelStartupAsync();
 
     public void UpdateClientVisibility()
     {

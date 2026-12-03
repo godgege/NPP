@@ -50,17 +50,16 @@
                         </Border>
                         <ProgressRing x:Name="StartupProgress" Width="32" Height="32" Visibility="Collapsed" />
                         <TextBlock x:Name="ClientStatus" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite"
                                    Foreground="{ThemeResource HomeTextBrush}" />
                         <TextBlock x:Name="ClientDescription" FontSize="12" MaxWidth="420" TextWrapping="Wrap"
                                    TextAlignment="Center" Foreground="{ThemeResource HomeMutedBrush}" />
-                        <ProgressBar x:Name="DownloadProgress" Width="320" Minimum="0" Maximum="100"
-                                     Visibility="Collapsed" AutomationProperties.Name="v2rayN 下载进度" />
                         <Button x:Name="StartClientButton" Content="启动 v2rayN" HorizontalAlignment="Center"
                                 Style="{StaticResource HomePrimaryActionButtonStyle}" Height="36" MinHeight="36"
                                 Click="StartClientButton_Click" />
-                        <Button x:Name="CancelDownloadButton" Content="取消下载" HorizontalAlignment="Center"
+                        <Button x:Name="CancelStartupButton" Content="取消启动" HorizontalAlignment="Center"
                                 Style="{StaticResource HomeSecondaryActionButtonStyle}" Height="36" MinHeight="36"
-                                Visibility="Collapsed" Click="CancelDownloadButton_Click" />
+                                Visibility="Collapsed" Click="CancelStartupButton_Click" />
                     </StackPanel>
                 </Grid>
         </Border>
@@ -77,13 +76,13 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Spacing="4">
                         <TextBlock Text="随 NPP 自动启动 v2rayN" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="默认关闭；开启后自动启动已下载的客户端。" FontSize="12" TextWrapping="Wrap"
+                        <TextBlock Text="默认关闭。开启后随 NPP 启动内置客户端。" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{ThemeResource HomeMutedBrush}" />
                     </StackPanel>
                     <ToggleSwitch x:Name="NodeAutoStartToggle" Grid.Column="1" OnContent="开" OffContent="关"
                                   AutomationProperties.Name="随 NPP 自动启动 v2rayN" />
                 </Grid>
-                <TextBlock Text="首次启动需要点击“启动 v2rayN”。客户端内点击“退出”后可再次启动，已下载文件、节点和订阅会保留。"
+                <TextBlock Text="内置客户端可离线启动。退出 v2rayN 后可以再次启动，节点和订阅会保留。"
                            FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource HomeMutedBrush}" />
             </StackPanel>
         </ContentDialog>

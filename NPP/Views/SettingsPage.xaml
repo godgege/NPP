@@ -168,6 +168,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <Border Grid.Row="0" Style="{StaticResource SettingsCardHeaderStyle}">
@@ -220,7 +221,7 @@
                             </Grid>
                         </Border>
 
-                        <Border Grid.Row="3" Style="{StaticResource SettingsOptionRowStyle}" BorderThickness="0">
+                        <Border Grid.Row="3" Style="{StaticResource SettingsOptionRowStyle}">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -232,6 +233,26 @@
                                               AutomationProperties.Name="登录 Windows 后启动 NPP"
                                               Style="{StaticResource SettingsToggleStyle}"
                                               IsOn="{x:Bind ViewModel.RunAtStartup, Mode=TwoWay}" />
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Row="4" Style="{StaticResource SettingsOptionRowStyle}" Padding="14,10" BorderThickness="0">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="3">
+                                    <TextBlock Text="用户数据" Style="{StaticResource SettingsOptionLabelStyle}" />
+                                    <TextBlock Text="包含设置、日志和 v2rayN 数据。"
+                                               TextWrapping="Wrap" Style="{StaticResource SettingsCaptionStyle}" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="打开数据目录"
+                                        Command="{x:Bind ViewModel.OpenUserDataDirectoryCommand}"
+                                        ToolTipService.ToolTip="{x:Bind ViewModel.UserDataDirectory}"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource SettingsSecondaryActionButtonStyle}" />
                             </Grid>
                         </Border>
 

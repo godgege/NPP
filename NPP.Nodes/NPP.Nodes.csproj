@@ -27,6 +27,15 @@
              Link="clients\v2rayN\LICENSE"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="V2rayN\client\**\*"
+             Exclude="V2rayN\client\package.json;V2rayN\client\LICENSE;V2rayN\client\gui*;V2rayN\client\gui*\**"
+             Link="clients\v2rayN\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest"
+             ExcludeFromSingleFile="true" />
   </ItemGroup>
+
+  <Target Name="ValidatePreparedV2rayN" BeforeTargets="GetCopyToPublishDirectoryItems">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\V2rayN\prepare.ps1&quot; -ValidateOnly" />
+  </Target>
 
 </Project>
