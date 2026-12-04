@@ -755,6 +755,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var visible = rows.Values
             .Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                           row.InstallPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            // 列表顺序。已勾选 → 手动添加的文件 → 手动添加的文件夹 → 自动发现的应用。
             .OrderBy(row => row switch
             {
                 { IsSelected: true } => 0,
