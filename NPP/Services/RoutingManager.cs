@@ -71,7 +71,7 @@ public partial class RoutingManager : ObservableObject
             {
                 StatusText = processes.Any(process => process.IsSelected)
                     ? "所选程序不存在或已移动，请重新选择应用或进程。"
-                    : "请先在下方勾选至少一个应用，或通过“目录查找”添加进程。";
+                    : "请先在下方勾选至少一个应用。";
                 return false;
             }
 

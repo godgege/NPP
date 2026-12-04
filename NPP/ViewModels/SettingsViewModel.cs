@@ -99,7 +99,7 @@ public partial class SettingsViewModel : ObservableObject
             _isRollingBack = true;
             RunAtStartup = previousValue;
             _isRollingBack = false;
-            App.MainWindow.ShowNotification($"开机自启动设置失败：{e.Message}", isInfo: false);
+            App.MainWindow.ShowNotification($"开机自启动设置失败。{e.Message}", isInfo: false);
         }
     }
 

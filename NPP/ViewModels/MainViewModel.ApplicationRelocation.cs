@@ -107,6 +107,7 @@ public partial class MainViewModel
         {
             savedGroups.Remove(sourceKey);
             routing.ManualApplicationTargets.Remove(sourceKey);
+            routing.ApplicationLaunch.Remove(sourceKey);
         }
         foreach (var (sourceKey, paths) in changes.RetainedPaths)
             savedGroups[sourceKey] = paths;
@@ -313,6 +314,18 @@ public partial class MainViewModel
             if (routing.SelectedApplicationIdentities.TryGetValue(relocation.OldPath, out var oldIdentities))
                 routing.SelectedApplicationIdentities[newPath] = [.. oldIdentities];
             routing.SelectedApplicationExecutableNames[newPath] = relocation.ExecutableName;
+            if (routing.ApplicationLaunch.Remove(oldKey, out var launch))
+            {
+                var oldExecutable = launch.ExecutablePath;
+                if (oldExecutable is not null && IsWithinInstallPath(relocation.OldPath, oldExecutable))
+                {
+                    var relative = Path.GetRelativePath(relocation.OldPath, oldExecutable);
+                    var candidate = Path.Combine(newPath, relative);
+                    oldExecutable = relocation.Group.Processes.Any(process =>
+                        process.FullPath.Equals(candidate, StringComparison.OrdinalIgnoreCase)) ? candidate : null;
+                }
+                routing.ApplicationLaunch.TryAdd(relocation.Group.SourceKey, launch with { ExecutablePath = oldExecutable });
+            }
             relocation.App.IsSelected = true;
             ProcessGroups.Add(relocation.Group);
         }

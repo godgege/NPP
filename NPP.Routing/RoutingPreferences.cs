@@ -17,6 +17,14 @@ public sealed class RoutingPreferences
     public Dictionary<string, List<string>> ProcessGroups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     // Null targets use the source path directly. Legacy directory targets retain their fixed executable list.
     public Dictionary<string, List<string>?> ManualApplicationTargets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ApplicationLaunchPreferences> ApplicationLaunch { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed record ApplicationLaunchPreferences
+{
+    public bool AutoStart { get; init; }
+    public string? ExecutablePath { get; init; }
+    public string? RoutingDirectory { get; init; }
 }
 
 public sealed record RoutingOptions

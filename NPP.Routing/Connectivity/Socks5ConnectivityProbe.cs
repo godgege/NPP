@@ -65,27 +65,9 @@ public static class Socks5ConnectivityProbe
         IReadOnlyList<Uri>? targets = null)
     {
         targets ??= DefaultTargets;
-        try
-        {
-            using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(3));
-            using var socket = new TcpClient();
-            await socket.ConnectAsync(endpoint.Host, endpoint.Port, handshakeTimeout.Token);
-            var stream = socket.GetStream();
-            await stream.WriteAsync(new byte[] { 5, 1, 0 }, handshakeTimeout.Token);
-            var response = new byte[2];
-            await stream.ReadExactlyAsync(response, handshakeTimeout.Token);
-            if (response[0] != 5 || response[1] != 0)
-                return new(false, "SOCKS5 握手失败：端口不支持无认证 SOCKS5");
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return new(false, "连接 SOCKS5 超时");
-        }
-        catch (Exception exception) when (exception is SocketException or IOException)
-        {
-            return new(false, "无法连接 SOCKS5，请检查地址、端口及节点是否已启动");
-        }
+        var endpointResult = await CheckEndpointAsync(endpoint, cancellationToken);
+        if (!endpointResult.Connected)
+            return endpointResult;
 
         cancellationToken.ThrowIfCancellationRequested();
         using var handler = new SocketsHttpHandler
@@ -125,5 +107,55 @@ public static class Socks5ConnectivityProbe
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new(false, failure);
+    }
+
+    public static async Task<ConnectivityResult> CheckEndpointAsync(ProxyEndpoint endpoint,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+            using var socket = new TcpClient();
+            await socket.ConnectAsync(endpoint.Host, endpoint.Port, handshakeTimeout.Token);
+            var stream = socket.GetStream();
+            await stream.WriteAsync(new byte[] { 5, 1, 0 }, handshakeTimeout.Token);
+            var response = new byte[2];
+            await stream.ReadExactlyAsync(response, handshakeTimeout.Token);
+            return response[0] == 5 && response[1] == 0
+                ? new(true, "SOCKS5 已就绪")
+                : new(false, "SOCKS5 握手失败：端口不支持无认证 SOCKS5");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new(false, "连接 SOCKS5 超时");
+        }
+        catch (Exception exception) when (exception is SocketException or IOException)
+        {
+            return new(false, "无法连接 SOCKS5，请检查地址、端口及节点是否已启动");
+        }
+    }
+
+    public static async Task<ConnectivityResult> CheckEndpointWithRetriesAsync(ProxyEndpoint endpoint,
+        TimeSpan duration, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(duration);
+        var result = new ConnectivityResult(false, "等待 SOCKS5 就绪超时");
+        try
+        {
+            while (true)
+            {
+                result = await CheckEndpointAsync(endpoint, deadline.Token);
+                if (result.Connected)
+                    return result;
+
+                await Task.Delay(RetryInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return result;
+        }
     }
 }

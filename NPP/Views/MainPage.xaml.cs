@@ -117,6 +117,56 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         }
     }
 
+    private async void ApplicationAutoStart_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { Tag: ApplicationListItem row } checkBox)
+            return;
+
+        try
+        {
+            await ViewModel.SetApplicationAutoStartAsync(row, checkBox.IsChecked == true);
+        }
+        finally
+        {
+            if (ReferenceEquals(checkBox.Tag, row))
+                checkBox.IsChecked = row.AutoStart;
+        }
+    }
+
+    private async void LaunchApplication_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ApplicationListItem row })
+            await ViewModel.LaunchOrRestartApplicationAsync(row);
+    }
+
+    private async void ApplicationDirectoryRouting_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { Tag: ApplicationListItem row } checkBox)
+            return;
+
+        try
+        {
+            await ViewModel.SetApplicationDirectoryRoutingAsync(row, checkBox.IsChecked == true);
+        }
+        finally
+        {
+            if (ReferenceEquals(checkBox.Tag, row))
+                checkBox.IsChecked = row.IncludeDirectory;
+        }
+    }
+
+    private async void ChangeRoutingDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ApplicationListItem row })
+            await ViewModel.ChangeApplicationRoutingDirectoryAsync(row);
+    }
+
+    private async void ChooseApplicationLaunchTarget_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ApplicationListItem row })
+            await ViewModel.ChooseApplicationLaunchTargetAsync(row);
+    }
+
     private async void ApplicationDetails_Expanding(Expander sender, ExpanderExpandingEventArgs args)
     {
         if (sender.DataContext is ApplicationListItem row)
@@ -131,7 +181,7 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         if (e.NewSize.Width == e.PreviousSize.Width)
             return;
 
-        bool wrapControls = e.NewSize.Width < 700;
+        bool wrapControls = e.NewSize.Width < 620;
         Grid.SetColumnSpan(ApplicationListHeaderTitle, wrapControls ? 2 : 1);
         Grid.SetRow(ApplicationListHeaderControls, wrapControls ? 1 : 0);
         Grid.SetColumn(ApplicationListHeaderControls, wrapControls ? 0 : 1);

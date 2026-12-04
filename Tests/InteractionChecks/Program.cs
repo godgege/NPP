@@ -356,6 +356,8 @@ internal static class InteractionChecks
             await CheckStaleApplicationRulesAsync(root, Check);
             await CheckMissingManualTargetsAsync(root, Check);
             await CheckApplicationListOrderingAsync(root, Check);
+            await CheckManualApplicationDirectoryRoutingAsync(root, Check);
+            await CheckApplicationLaunchStartsRoutingAsync(root, Check);
 
             pending = new TaskCompletionSource<List<InstalledApp>>(TaskCreationOptions.RunContinuationsAsynchronously);
             catalog.Discover = token => pending.Task.WaitAsync(token);
@@ -378,6 +380,145 @@ internal static class InteractionChecks
         {
             await File.WriteAllLinesAsync(Path.Combine(results, "interaction-checks.log"), log);
         }
+    }
+
+    private static async Task CheckManualApplicationDirectoryRoutingAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Path.Combine(root, "manual-app-scope");
+        var dataDirectory = Path.Combine(fixture, "settings");
+        var applicationDirectory = Path.Combine(fixture, "application");
+        var nestedDirectory = Path.Combine(applicationDirectory, "nested");
+        var legacyDirectory = Path.Combine(fixture, "legacy");
+        Directory.CreateDirectory(nestedDirectory);
+        Directory.CreateDirectory(legacyDirectory);
+        var primary = Path.Combine(applicationDirectory, "application.exe");
+        var sibling = Path.Combine(applicationDirectory, "helper.exe");
+        var nested = Path.Combine(nestedDirectory, "worker.exe");
+        var legacyPrimary = Path.Combine(legacyDirectory, "selected.exe");
+        var legacySibling = Path.Combine(legacyDirectory, "unselected.exe");
+        foreach (var executable in new[] { primary, sibling, nested, legacyPrimary, legacySibling })
+            await File.WriteAllTextAsync(executable, "test executable");
+
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), dataDirectory);
+        var store = new SettingsStore(state);
+        var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp>()) };
+        var applicationSource = $"file|{primary}";
+        var legacySource = $"directory|{legacyDirectory}";
+        state.Settings.Routing.ProcessGroups[legacySource] = [legacyPrimary];
+        await store.SaveOrThrowAsync();
+
+        using (var viewModel = new MainViewModel(state, new RoutingManager(new ProcessRouter(new FakeBackend()), state),
+                   store, catalog))
+        {
+            await viewModel.InitializeAsync();
+            await viewModel.AddApplicationExecutableAsync(primary);
+            var row = viewModel.FilteredApps.Single(app => app.SourceKey == applicationSource);
+            await viewModel.SetApplicationSelectedAsync(row, true);
+            check(row.IsSelected && !row.IncludeDirectory && row.LaunchExecutablePath == primary &&
+                  row.RuleGroup?.Processes.Select(process => process.FullPath).SequenceEqual([primary]) == true,
+                "adding an application uses its chosen executable for launch and selects only that executable for routing");
+
+            await viewModel.SetApplicationDirectoryRoutingAsync(row, true);
+            check(row.IncludeDirectory && row.RoutingDirectory == applicationDirectory && row.LaunchExecutablePath == primary &&
+                  row.RuleGroup?.Processes.Select(process => process.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                      .SetEquals([primary, sibling, nested]) == true,
+                "enabling directory routing includes sibling and nested executables and keeps the chosen launch executable");
+            await viewModel.SetApplicationAutoStartAsync(row, true);
+        }
+
+        var reloaded = new ApplicationState(root, state.ExecutablePath, dataDirectory);
+        var reloadedStore = new SettingsStore(reloaded);
+        await reloadedStore.LoadAsync();
+        check(reloaded.Settings.Routing.ApplicationLaunch.TryGetValue(applicationSource, out var savedLaunch) &&
+              savedLaunch.AutoStart && savedLaunch.RoutingDirectory == applicationDirectory,
+            "directory routing and automatic launch are persisted for the manually added application");
+
+        using var reopened = new MainViewModel(reloaded, new RoutingManager(new ProcessRouter(new FakeBackend()), reloaded),
+            reloadedStore, catalog);
+        await reopened.InitializeAsync();
+        var reopenedRow = reopened.FilteredApps.Single(app => app.SourceKey == applicationSource);
+        check(reopenedRow.IsSelected && reopenedRow.IncludeDirectory && reopenedRow.RoutingDirectory == applicationDirectory &&
+              reopenedRow.RuleGroup?.Processes.Select(process => process.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                  .SetEquals([primary, sibling, nested]) == true,
+            "reopening the application restores the recursive routing scope");
+        var legacyRow = reopened.FilteredApps.Single(app => app.SourceKey == legacySource);
+        check(legacyRow.IsSelected && legacyRow.RuleGroup?.Processes.Select(process => process.FullPath)
+                  .SequenceEqual([legacyPrimary]) == true,
+            "reloading the new application settings preserves the exact executable scope of a legacy directory rule");
+
+        await reopened.SetApplicationDirectoryRoutingAsync(reopenedRow, false);
+        await reloadedStore.LoadAsync();
+        check(!reopenedRow.IncludeDirectory && reopenedRow.RuleGroup?.Processes.Select(process => process.FullPath)
+                  .SequenceEqual([primary]) == true &&
+              reloaded.Settings.Routing.ApplicationLaunch[applicationSource].AutoStart,
+            "disabling directory routing returns to the selected executable and preserves automatic launch");
+    }
+
+    private static async Task CheckApplicationLaunchStartsRoutingAsync(string root, Action<bool, string> check)
+    {
+        const string proxyPort = "17815";
+        const string startFailure = "simulated routing start failure";
+        var fixture = Path.Combine(root, "launch-starts-routing");
+        Directory.CreateDirectory(fixture);
+        var firstPath = Path.Combine(fixture, "first.exe");
+        var secondPath = Path.Combine(fixture, "second.exe");
+        await File.WriteAllTextAsync(firstPath, "test executable");
+        await File.WriteAllTextAsync(secondPath, "test executable");
+
+        var routingRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pendingStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new FakeBackend
+        {
+            BeforeStart = token =>
+            {
+                routingRequested.SetResult();
+                return pendingStart.Task.WaitAsync(token);
+            }
+        };
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), fixture);
+        state.Settings.Routing.AutoStart = false;
+        state.Settings.Routing.ProxyPort = proxyPort;
+        var routing = new RoutingManager(new ProcessRouter(backend), state);
+        var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp>()) };
+        using var viewModel = new MainViewModel(state, routing, new SettingsStore(state), catalog);
+        await viewModel.InitializeAsync();
+        await viewModel.AddApplicationExecutableAsync(firstPath);
+        await viewModel.AddApplicationExecutableAsync(secondPath);
+        var first = viewModel.FilteredApps.Single(row => row.InstallPath == firstPath);
+        var second = viewModel.FilteredApps.Single(row => row.InstallPath == secondPath);
+        await viewModel.LaunchOrRestartApplicationAsync(first);
+        check(!first.CanLaunch && backend.StartCount == 0, "an unchecked application cannot start routing");
+
+        await viewModel.SetApplicationSelectedAsync(first, true);
+        await viewModel.SetApplicationSelectedAsync(second, true);
+        check(first.CanLaunch && second.CanLaunch && routing.CurrentState == RoutingState.Stopped,
+            "checked applications offer their launch actions while routing is stopped");
+
+        var launch = viewModel.LaunchOrRestartApplicationAsync(first);
+        try
+        {
+            await routingRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            check(routing.CurrentState == RoutingState.Starting && backend.LastRequest is { } request &&
+                  request.Proxy.Host == "127.0.0.1" && request.Proxy.Port == 17815 &&
+                  request.ExecutablePaths.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals([firstPath, secondPath]),
+                "a launch action starts routing with the configured endpoint and checked applications");
+            check(!first.CanLaunch && !second.CanLaunch &&
+                  viewModel.LaunchOrRestartApplicationAsync(second).IsCompletedSuccessfully && backend.StartCount == 1,
+                "routing startup temporarily disables all row launch actions");
+        }
+        finally
+        {
+            pendingStart.TrySetException(new IOException(startFailure));
+            await launch.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        check(routing.CurrentState == RoutingState.Stopped && first.CanLaunch && second.CanLaunch &&
+              first.SelectionMessage.Contains(startFailure, StringComparison.Ordinal),
+            "a failed routing start reports the failure on the clicked row and allows retrying");
+        viewModel.BeginShutdown();
+        await viewModel.LaunchOrRestartApplicationAsync(first);
+        check(!first.CanLaunch && !second.CanLaunch && backend.StartCount == 1,
+            "shutdown disables application launch actions and prevents starting routing");
     }
 
     private static async Task CheckApplicationRelocationAsync(string root, Action<bool, string> check)
@@ -794,13 +935,15 @@ internal sealed class FakeBackend : IRoutingBackend
     public bool IsActive { get; private set; }
     public int StartCount { get; private set; }
     public RoutingRequest? LastRequest { get; private set; }
+    public Func<CancellationToken, Task>? BeforeStart { get; init; }
     public bool FailStop { get; set; }
-    public Task StartAsync(RoutingRequest request, CancellationToken cancellationToken)
+    public async Task StartAsync(RoutingRequest request, CancellationToken cancellationToken)
     {
-        IsActive = true;
         StartCount++;
         LastRequest = request;
-        return Task.CompletedTask;
+        if (BeforeStart is { } beforeStart)
+            await beforeStart(cancellationToken);
+        IsActive = true;
     }
     public Task StopAsync()
     {

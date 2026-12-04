@@ -93,16 +93,16 @@
     <value>Exit when closed</value>
   </data>
   <data name="StartWhenOpened" xml:space="preserve">
-    <value>Enable app routing on launch</value>
+    <value>Application auto-start</value>
   </data>
   <data name="MinimizeWhenStarted" xml:space="preserve">
     <value>Minimize when started</value>
   </data>
   <data name="RunAtStartup" xml:space="preserve">
-    <value>Start NPP at sign-in</value>
+    <value>Start at Windows sign-in</value>
   </data>
   <data name="StartEmbeddedClientWhenOpened" xml:space="preserve">
-    <value>Connect to proxy node on launch</value>
+    <value>Application auto-start</value>
   </data>
 
   <!-- Tray -->

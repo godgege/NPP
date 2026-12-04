@@ -199,6 +199,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                             Name = Path.GetFileNameWithoutExtension(lnk),
                             InstallPath = installPath,
                             ExePath = targetPath,
+                            LaunchTarget = new ApplicationLaunchTarget(targetPath, ShortcutPath: lnk),
                             IdentityKeys = { CreateIdentityKey("shortcut", lnk) }
                         }, stats);
                     }
@@ -269,6 +270,13 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                             !string.IsNullOrWhiteSpace(applicationId))
                         {
                             app.IdentityKeys.Add(CreateIdentityKey("appx", packageFamilyName, applicationId));
+                            var visualElements = application.Elements().FirstOrDefault(element =>
+                                element.Name.LocalName == "VisualElements");
+                            if (visualElements is not null &&
+                                !string.Equals(visualElements.Attribute("AppListEntry")?.Value, "none",
+                                    StringComparison.OrdinalIgnoreCase))
+                                app.LaunchTarget = new ApplicationLaunchTarget(exePath,
+                                    $"{packageFamilyName}!{applicationId}");
                         }
                         AddOrMergeApp(apps, app, stats);
                     }
@@ -294,7 +302,12 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
             return;
         }
 
-        apps[app.InstallPath].IdentityKeys.UnionWith(app.IdentityKeys);
+        var existing = apps[app.InstallPath];
+        existing.IdentityKeys.UnionWith(app.IdentityKeys);
+        if (app.LaunchTarget is { } target &&
+            (existing.LaunchTarget is null ||
+             (target.AppUserModelId is not null && existing.LaunchTarget.AppUserModelId is null)))
+            existing.LaunchTarget = target;
         stats.Duplicate++;
     }
 

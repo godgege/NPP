@@ -293,6 +293,10 @@ public sealed partial class MainWindow : Window
         SetWindowVisibility(WindowNative.GetWindowHandle(this), ShowWindowCommandHide);
     }
 
+    // 界面开关按触发条件命名。
+    // 设置中的“开机自启动”指用户登录 Windows 后启动 NPP。
+    // “应用自启动”由 NPP 启动触发。分流设置用它开启已保存的分流规则，节点设置用它启动 v2rayN。
+    // “分流自启动”是应用列表里的复选框，启用后等待分流和 SOCKS5 就绪，再启动所对应的应用。
     public async Task RunStartupActionsAsync()
     {
         var settings = App.State?.Settings;

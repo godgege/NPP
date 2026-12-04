@@ -46,6 +46,26 @@ public sealed class AppSettings
         }
         Routing.ProcessGroups = groups;
         Routing.ManualApplicationTargets = NormalizeManualApplicationTargets(Routing.ManualApplicationTargets, groups);
+        var launchRules = new Dictionary<string, ApplicationLaunchPreferences>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (sourceKey, rule) in Routing.ApplicationLaunch ?? [])
+        {
+            if (rule is null) continue;
+            var key = NormalizeManualApplicationSource(sourceKey, out var isDirectory);
+            var isManual = key is not null;
+            if (isManual && !Routing.ManualApplicationTargets.ContainsKey(key!)) continue;
+            if (!isManual && sourceKey.StartsWith("app|", StringComparison.OrdinalIgnoreCase) &&
+                NormalizeAbsoluteApplicationPath(sourceKey[4..].Trim()) is { } installPath)
+                key = "app|" + installPath;
+            if (key is null) continue;
+
+            var executable = rule.ExecutablePath is { } path &&
+                Path.GetExtension(path.Trim()).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                ? NormalizeAbsoluteApplicationPath(path.Trim()) : null;
+            var directory = isManual && !isDirectory && rule.RoutingDirectory is { } scope
+                ? NormalizeAbsoluteApplicationPath(scope.Trim()) : null;
+            launchRules[key] = rule with { ExecutablePath = executable, RoutingDirectory = directory };
+        }
+        Routing.ApplicationLaunch = launchRules;
         if (DnsEndpoint.TryNormalize(Routing.Advanced.DnsServer, out var dns)) Routing.Advanced.DnsServer = dns;
         else Routing.Advanced.DnsServer = new RoutingOptions().DnsServer;
     }

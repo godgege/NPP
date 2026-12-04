@@ -41,6 +41,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _shellInitialized;
     private bool _isInitializing;
     private bool _homeInitializationSucceeded;
+    private bool _isStartingRouting;
     private bool _reconcileAfterStop;
     private CancellationTokenSource? _applicationScanCts;
     private CancellationTokenSource? _appRefreshCts;
@@ -137,19 +138,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool CanEditConfiguration => IsHomeLoaded &&
                                         _homeInitializationSucceeded &&
                                         !_isShuttingDown &&
+                                        !_isStartingRouting &&
                                         !IsApplicationScanning &&
                                         !IsRefreshingApps &&
                                         CurrentState is RoutingState.Stopped;
 
     public bool CanBrowseApplications => IsHomeLoaded && !_isShuttingDown;
 
-    public bool CanRefreshApps => CanBrowseApplications && !IsRefreshingApps && !IsApplicationScanning;
+    public bool CanRefreshApps => CanBrowseApplications && !IsRefreshingApps && !IsApplicationScanning && !_isStartingRouting;
 
     public string RefreshAppsButtonText => IsRefreshingApps ? "刷新中…" : "刷新";
 
     private bool CanCommitConfiguration => IsHomeLoaded &&
                                            _homeInitializationSucceeded &&
                                            !_isShuttingDown &&
+                                           !_isStartingRouting &&
                                            CurrentState is RoutingState.Stopped;
 
     public BulkObservableCollection<ApplicationListItem> FilteredApps { get; } = new();
@@ -168,6 +171,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool CanStartStop => IsHomeLoaded &&
                                 _homeInitializationSucceeded &&
                                 !_isShuttingDown &&
+                                !_isStartingRouting &&
                                 !IsApplicationScanning &&
                                 _routingManager.CanStartStop;
 
@@ -182,6 +186,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _settingsStore = settingsStore;
         _appDiscovery = appDiscovery;
         _routingManager.PropertyChanged += RoutingManager_PropertyChanged;
+        InitializeApplicationLaunchMonitor();
     }
 
     public AdvancedProxySettings GetAdvancedProxySettings()
@@ -366,7 +371,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var executableNames = new Dictionary<string, string>(settings.Routing.SelectedApplicationExecutableNames,
             StringComparer.OrdinalIgnoreCase);
         return new HomeInitializationSnapshot(savedPaths, CopySavedGroups(settings.Routing.ProcessGroups),
-            manualTargets, identities, executableNames);
+            manualTargets, identities, executableNames, new(settings.Routing.ApplicationLaunch,
+                StringComparer.OrdinalIgnoreCase));
     }
 
     private bool NeedsSelectionMetadata(InstalledApp app)
@@ -423,7 +429,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 GroupName = GetTargetName(path),
                 SourceKey = sourceKey
             };
-            IEnumerable<string> exactPaths = kind == ApplicationTargetKind.Executable ? [path] : fixedExecutables ?? processPaths;
+            var directory = snapshot.ApplicationLaunch.GetValueOrDefault(sourceKey)?.RoutingDirectory;
+            IEnumerable<string> exactPaths = kind == ApplicationTargetKind.Executable
+                ? EnumerateManualApplicationExecutables(path, directory, CancellationToken.None)
+                : fixedExecutables ?? processPaths;
             RestorePathsInto(exactPaths, group);
             if (group.Processes.Count > 0)
                 groups.Add(group);
@@ -451,6 +460,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RequestCancellation(_applicationPreviewCancellation);
         _applicationPreviewCancellation.Dispose();
         RequestCancellation(_saveCts);
+        DisposeApplicationLaunchMonitor();
     }
 
     public async Task SaveSettingsAsync()
@@ -482,6 +492,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         _isShuttingDown = true;
+        StopApplicationLaunchSession();
+        UpdateApplicationLaunchMonitor();
         RequestCancellation(_appRefreshCts);
         RequestCancellation(_applicationScanCts);
         RequestCancellation(_applicationPreviewCancellation);
@@ -500,6 +512,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _isShuttingDown = false;
         _applicationPreviewCancellation.Dispose();
         _applicationPreviewCancellation = new();
+        if (CurrentState == RoutingState.Running)
+            BeginApplicationLaunchSession(launchAutomatically: false);
+        UpdateApplicationLaunchMonitor();
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
         StartStopCommand.NotifyCanExecuteChanged();
@@ -547,7 +562,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanRefreshApps));
         RefreshAppsCommand.NotifyCanExecuteChanged();
         AddApplicationFileCommand.NotifyCanExecuteChanged();
-        AddApplicationFolderCommand.NotifyCanExecuteChanged();
         AddExeToGroupCommand.NotifyCanExecuteChanged();
         UpdateRuleEditState();
     }
@@ -556,7 +570,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var editable = CanEditConfiguration;
         foreach (var row in _applicationRows.Values)
+        {
             row.IsEditable = editable;
+            UpdateApplicationLaunchAvailability(row);
+        }
         foreach (var group in ProcessGroups)
             group.IsEditable = editable;
     }
@@ -681,6 +698,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(RoutingManager.CurrentState))
         {
+            if (CurrentState != RoutingState.Running)
+                StopApplicationLaunchSession();
             OnPropertyChanged(nameof(CurrentState));
             OnPropertyChanged(nameof(IsRoutingRunning));
             OnPropertyChanged(nameof(RoutingButtonText));
@@ -726,6 +745,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             row.RuleGroup = groups[sourceKey].FirstOrDefault();
             row.IsEditable = editable;
+            ConfigureApplicationLaunchRow(row);
             rows.Add(sourceKey, row);
         }
 
@@ -750,6 +770,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _applicationRows = rows;
+        UpdateApplicationLaunchMonitor();
 
         var query = SearchText.Trim();
         var visible = rows.Values
@@ -802,20 +823,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private static async Task LoadApplicationDetailsAsync(ApplicationListItem row, CancellationToken cancellationToken)
     {
-        row.BeginPreview();
+        var version = row.BeginPreview();
         try
         {
             var (executables, message) = await ReadApplicationExecutablesAsync(row, cancellationToken);
-            row.CompletePreview(executables, message);
+            row.CompletePreview(version, executables, message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            row.CompletePreview(null, string.Empty);
+            row.CompletePreview(version, null, string.Empty);
         }
         catch (Exception exception)
         {
             Serilog.Log.Error(exception, "Failed to preview executables in {ApplicationPath}", row.InstallPath);
-            row.CompletePreview(null, "无法读取可执行程序");
+            row.CompletePreview(version, null, "无法读取可执行程序");
         }
     }
 
@@ -908,11 +929,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private Task<bool> StartAsync()
+    private async Task<bool> StartAsync()
     {
-        var operation = StartCoreAsync();
-        SetActiveOperation(operation);
-        return AwaitTrackedOperationAsync(operation);
+        if (_isStartingRouting)
+            return false;
+
+        SetRoutingStartInProgress(true);
+        try
+        {
+            var operation = StartCoreAsync();
+            SetActiveOperation(operation);
+            return await AwaitTrackedOperationAsync(operation);
+        }
+        finally
+        {
+            SetRoutingStartInProgress(false);
+        }
+    }
+
+    private void SetRoutingStartInProgress(bool value)
+    {
+        _isStartingRouting = value;
+        OnPropertyChanged(nameof(CanStartStop));
+        OnPropertyChanged(nameof(CanEditConfiguration));
+        StartStopCommand.NotifyCanExecuteChanged();
+        NotifyBrowsingStateChanged();
     }
 
     private async Task<bool> StartCoreAsync()
@@ -930,7 +971,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return false;
 
         var processes = ProcessGroups.SelectMany(g => g.Processes).ToList();
-        return await _routingManager.StartAsync(ProxyHost, ProxyPort, processes);
+        var started = await _routingManager.StartAsync(ProxyHost, ProxyPort, processes);
+        if (started && !_isShuttingDown && CurrentState == RoutingState.Running)
+            BeginApplicationLaunchSession();
+        return started;
     }
 
     private Task<bool> StopAsync()
@@ -1020,24 +1064,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanEditConfiguration))]
-    private async Task AddApplicationFolderAsync()
-    {
-        if (!CanEditConfiguration)
-            return;
-
-        var picker = new FolderPicker(App.MainWindow.AppWindow.Id);
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder != null)
-            await AddApplicationDirectoryAsync(folder.Path);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanEditConfiguration))]
     private async Task AddApplicationFileAsync()
     {
         if (!CanEditConfiguration)
             return;
 
-        var path = await PickExecutableAsync();
+        var path = await PickExecutableAsync("选择应用的 EXE");
         if (path != null)
             await AddApplicationExecutableAsync(path);
     }
@@ -1091,6 +1123,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return Task.CompletedTask;
 
         _appState.Settings.Routing.ManualApplicationTargets.Remove(row.SourceKey);
+        _appState.Settings.Routing.ApplicationLaunch.Remove(row.SourceKey);
         _explicitlyRemovedSourceKeys.Add(row.SourceKey);
         if (row.RuleGroup is { } group)
             ProcessGroups.Remove(group);
@@ -1115,12 +1148,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
             group.Processes.Add(new ProcessEntry { FullPath = path });
 
         _explicitlyRemovedSourceKeys.Remove(group.SourceKey);
+        ApplyFilter();
         await SaveSelectionAsync();
     }
 
-    private static async Task<string?> PickExecutableAsync()
+    private static async Task<string?> PickExecutableAsync(string? title = null)
     {
         var picker = new FileOpenPicker(App.MainWindow.AppWindow.Id);
+        if (title is not null)
+            picker.CommitButtonText = title;
         picker.FileTypeFilter.Add(".exe");
         var file = await picker.PickSingleFileAsync();
         return file?.Path;
@@ -1351,9 +1387,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             if (row.Kind == ApplicationTargetKind.Executable)
             {
-                return File.Exists(row.InstallPath)
-                    ? ([new ProcessEntry { FullPath = row.InstallPath }], string.Empty)
-                    : ([], "找不到此 EXE");
+                var manualEntries = CreateProcessEntries(EnumerateManualApplicationExecutables(
+                    row.InstallPath, row.RoutingDirectory, cancellationToken));
+                return (manualEntries, manualEntries.Count == 0 ? "找不到此 EXE" : string.Empty);
             }
 
             if (row.FixedExecutables == null && !Directory.Exists(row.InstallPath))
@@ -1366,11 +1402,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     return File.Exists(path);
                 })
                 : EnumerateExesSafe(row.InstallPath, recursive: true, cancellationToken);
-            var entries = paths.Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .Select(path => new ProcessEntry { FullPath = path })
-                .ToList();
+            var entries = CreateProcessEntries(paths);
             return (entries, entries.Count == 0 ? "未找到可执行程序" : string.Empty);
         }, cancellationToken);
     }
@@ -1457,7 +1489,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Dictionary<string, List<string>> SavedGroups,
         Dictionary<string, List<string>?> ManualTargets,
         Dictionary<string, List<string>> ApplicationIdentities,
-        Dictionary<string, string> ApplicationExecutableNames);
+        Dictionary<string, string> ApplicationExecutableNames,
+        Dictionary<string, ApplicationLaunchPreferences> ApplicationLaunch);
 
     private sealed record HomeInitializationResult(
         List<InstalledApp> Apps,

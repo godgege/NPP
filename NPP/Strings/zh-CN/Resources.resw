@@ -93,16 +93,16 @@
     <value>关闭窗口时退出</value>
   </data>
   <data name="StartWhenOpened" xml:space="preserve">
-    <value>启动时开启分流</value>
+    <value>应用自启动</value>
   </data>
   <data name="MinimizeWhenStarted" xml:space="preserve">
     <value>启动后最小化</value>
   </data>
   <data name="RunAtStartup" xml:space="preserve">
-    <value>开机自动启动</value>
+    <value>开机自启动</value>
   </data>
   <data name="StartEmbeddedClientWhenOpened" xml:space="preserve">
-    <value>启动时连接节点</value>
+    <value>应用自启动</value>
   </data>
 
   <!-- Tray -->

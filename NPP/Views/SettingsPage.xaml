@@ -227,10 +227,12 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="登录 Windows 后启动 NPP"
+                                <TextBlock Text="{StaticResource WindowsAutoStartLabel}"
                                            Style="{StaticResource SettingsOptionLabelStyle}" />
                                 <ToggleSwitch Grid.Column="1"
-                                              AutomationProperties.Name="登录 Windows 后启动 NPP"
+                                              AutomationProperties.Name="{StaticResource WindowsAutoStartLabel}"
+                                              AutomationProperties.HelpText="登录 Windows 后启动 NPP。"
+                                              ToolTipService.ToolTip="登录 Windows 后启动 NPP。"
                                               Style="{StaticResource SettingsToggleStyle}"
                                               IsOn="{x:Bind ViewModel.RunAtStartup, Mode=TwoWay}" />
                             </Grid>

@@ -75,12 +75,14 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Spacing="4">
-                        <TextBlock Text="随 NPP 自动启动 v2rayN" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="默认关闭。开启后随 NPP 启动内置客户端。" FontSize="12" TextWrapping="Wrap"
+                        <TextBlock Text="{StaticResource ApplicationAutoStartLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="默认关闭。" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{ThemeResource HomeMutedBrush}" />
                     </StackPanel>
                     <ToggleSwitch x:Name="NodeAutoStartToggle" Grid.Column="1" OnContent="开" OffContent="关"
-                                  AutomationProperties.Name="随 NPP 自动启动 v2rayN" />
+                                  AutomationProperties.Name="{StaticResource ApplicationAutoStartLabel}"
+                                  AutomationProperties.HelpText="打开 NPP 时启动内置 v2rayN。"
+                                  ToolTipService.ToolTip="打开 NPP 时启动内置 v2rayN。" />
                 </Grid>
                 <TextBlock Text="内置客户端可离线启动。退出 v2rayN 后可以再次启动，节点和订阅会保留。"
                            FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource HomeMutedBrush}" />
