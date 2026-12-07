@@ -336,8 +336,9 @@ int SocksHelper::TCP::ConnectSocket(SOCKET client, const ADDRINFOEXW& address, W
 
 // 使用 Windows 默认建连和阻塞读写，沿用系统默认探活设置。
 // SOCKS5 协商等待 I/O 完成或取消。由连接生命周期管理退出。
-bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
+bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target, ConnectFailure& failure)
 {
+	failure = {};
 	if (target == nullptr || (target->sin6_family != AF_INET && target->sin6_family != AF_INET6))
 		return false;
 
@@ -361,9 +362,11 @@ bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 	bool connected = false;
 	do
 	{
+		failure.stage = "handshake";
 		if (!SocksHelper::Handshake(client))
 			break;
 
+		failure.stage = "targetConnect";
 		/* Connect Request */
 		if (target->sin6_family == AF_INET)
 		{
@@ -409,8 +412,7 @@ bool SocksHelper::TCP::Connect(PSOCKADDR_IN6 target)
 
 		if (response[1] != 0x00)
 		{
-			printf("[Redirector][SocksHelper::TCP::Connect] SOCKS5 CONNECT failed: reply 0x%02X\n",
-				static_cast<unsigned int>(static_cast<unsigned char>(response[1])));
+			failure.reply = static_cast<unsigned char>(response[1]);
 			break;
 		}
 

@@ -1,30 +1,17 @@
-using NPP.Models;
+using NPP.Configuration;
 using NPP.Services;
 
 namespace NPP.ViewModels;
 
 public sealed class LogViewModel
 {
-    private readonly string _logFilePattern;
+    private readonly SessionLogFiles _files;
 
-    public LogViewModel(ApplicationState context)
-    {
-        var logPath = Path.Combine(context.DataDirectory, ApplicationState.LogFile);
-        LogDirectory = Path.GetDirectoryName(logPath)!;
-        _logFilePattern = Path.GetFileNameWithoutExtension(logPath) + "*" + Path.GetExtension(logPath);
-    }
+    internal LogViewModel(SessionLogFiles files) => _files = files;
 
-    public string LogDirectory { get; }
+    public string LogDirectory => _files.DirectoryPath;
+    internal string? FindLatestLogFile() => _files.FindLatestFile();
 
-    internal LogSnapshot? ReadSnapshot(bool includeProcessEvents, long previousVersion, string query) =>
-        App.UiLogSink?.ReadSnapshot(includeProcessEvents, previousVersion, query);
-
-    internal string? FindLatestLogFile()
-    {
-        var directory = new DirectoryInfo(LogDirectory);
-        return !directory.Exists ? null : directory.EnumerateFiles(_logFilePattern)
-            .OrderByDescending(file => file.LastWriteTimeUtc)
-            .ThenByDescending(file => file.Name, StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault()?.FullName;
-    }
+    internal LogSnapshot? ReadSnapshot(bool includeProcessEvents, bool issuesOnly, long previousVersion, string query) =>
+        App.UiLogSink?.ReadSnapshot(includeProcessEvents, issuesOnly, previousVersion, query);
 }

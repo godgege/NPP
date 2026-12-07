@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using NPP.Routing;
 using NPP.Services;
+using Windows.Foundation;
 
 namespace NPP.Models;
 
@@ -17,6 +18,10 @@ public sealed class ApplicationListItem(
     string sourceKey, string name, string installPath, ApplicationTargetKind kind,
     InstalledApp? installedApp = null, IReadOnlyList<string>? fixedExecutables = null) : ObservableObject
 {
+    private const int InboundSampleLimit = 60;
+    private Queue<double>? _inboundSamples;
+    private PointCollection? _inboundPoints;
+    private string _inboundRate = "0 B/s";
     private IReadOnlyList<ProcessEntry>? _previewExecutables;
     private string _previewMessage = string.Empty;
     private int _previewVersion;
@@ -92,6 +97,7 @@ public sealed class ApplicationListItem(
                 return;
 
             OnPropertyChanged(nameof(IsSelected));
+            OnPropertyChanged(nameof(InboundTrafficVisibility));
             OnPropertyChanged(nameof(SelectionHighlightVisibility));
             OnPropertyChanged(nameof(CanAddExecutable));
             OnPropertyChanged(nameof(RuleActionsVisibility));
@@ -104,6 +110,41 @@ public sealed class ApplicationListItem(
 
     public bool IsSelected => RuleGroup != null;
     public Visibility SelectionHighlightVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
+    public PointCollection? InboundPoints => _inboundPoints;
+    public string InboundRate => _inboundRate;
+    public Visibility InboundTrafficVisibility => IsSelected && _inboundPoints is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void SampleInboundTraffic(double bytesPerSecond)
+    {
+        _inboundSamples ??= new Queue<double>(InboundSampleLimit);
+        if (_inboundSamples.Count == InboundSampleLimit)
+            _inboundSamples.Dequeue();
+        _inboundSamples.Enqueue(bytesPerSecond);
+
+        var wasVisible = _inboundPoints is not null;
+        SetProperty(ref _inboundRate, $"{RoutingManager.FormatBytes((ulong)bytesPerSecond)}/s", nameof(InboundRate));
+        var peak = Math.Max(1024, _inboundSamples.Max());
+        var points = new PointCollection();
+        var index = InboundSampleLimit - _inboundSamples.Count;
+        if (index > 0)
+        {
+            points.Add(new Point(1, 21));
+            if (index > 1) points.Add(new Point(1 + (index - 1) * 110d / (InboundSampleLimit - 1), 21));
+        }
+        foreach (var sample in _inboundSamples)
+            points.Add(new Point(1 + index++ * 110d / (InboundSampleLimit - 1), 21 - 18 * sample / peak));
+
+        SetProperty(ref _inboundPoints, points, nameof(InboundPoints));
+        if (!wasVisible) OnPropertyChanged(nameof(InboundTrafficVisibility));
+    }
+
+    internal void ResetInboundTraffic()
+    {
+        _inboundSamples = null;
+        SetProperty(ref _inboundRate, "0 B/s", nameof(InboundRate));
+        if (SetProperty(ref _inboundPoints, null, nameof(InboundPoints)))
+            OnPropertyChanged(nameof(InboundTrafficVisibility));
+    }
     public bool CanAddExecutable => IsEditable && IsSelected && !IsManualEntry;
     public Visibility RuleActionsVisibility => IsSelected && !IsManualEntry ? Visibility.Visible : Visibility.Collapsed;
     public IReadOnlyList<ProcessEntry> Executables => RuleGroup is { } group

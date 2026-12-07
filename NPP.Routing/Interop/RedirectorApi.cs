@@ -18,15 +18,29 @@ internal interface IRedirectorApi
     bool Initialize();
     void Shutdown();
     TrafficSnapshot ReadTraffic();
+    bool TryReadRuleDownloads(ulong[] values) => false;
 }
 
 internal sealed class RedirectorApi : IRedirectorApi
 {
     private const string Library = "Redirector.bin";
+    private bool _hasRuleDownloads = true;
     public bool Set(RedirectorOption option, string value) => Configure(option, value);
     public bool Initialize() => InitializeNative();
     public void Shutdown() => ShutdownNative();
     public TrafficSnapshot ReadTraffic() => new(GetUpload(), GetDownload());
+
+    public bool TryReadRuleDownloads(ulong[] values)
+    {
+        if (!_hasRuleDownloads) return false;
+        try { return GetRuleDownloads(values, (nuint)values.Length) == (nuint)values.Length; }
+        catch (EntryPointNotFoundException)
+        {
+            _hasRuleDownloads = false;
+            Serilog.Log.Warning("当前分流组件不支持按应用统计入站流量");
+            return false;
+        }
+    }
 
     [DllImport(Library, EntryPoint = "aio_register", CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -46,4 +60,6 @@ internal sealed class RedirectorApi : IRedirectorApi
     private static extern ulong GetUpload();
     [DllImport(Library, EntryPoint = "aio_getDL", CallingConvention = CallingConvention.Cdecl)]
     private static extern ulong GetDownload();
+    [DllImport(Library, EntryPoint = "aio_getRuleDownloads", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint GetRuleDownloads([Out] ulong[] values, nuint capacity);
 }

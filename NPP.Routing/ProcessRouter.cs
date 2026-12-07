@@ -8,6 +8,7 @@ public interface IRoutingBackend
     Task StartAsync(RoutingRequest request, CancellationToken cancellationToken);
     Task StopAsync();
     TrafficSnapshot ReadTraffic();
+    IReadOnlyList<RuleDownload> ReadRuleDownloads() => [];
 }
 
 public sealed class ProcessRouter(IRoutingBackend backend)
@@ -15,6 +16,7 @@ public sealed class ProcessRouter(IRoutingBackend backend)
     private readonly SemaphoreSlim _gate = new(1, 1);
     public bool IsStopped => !backend.IsActive;
     public TrafficSnapshot ReadTraffic() => backend.ReadTraffic();
+    public IReadOnlyList<RuleDownload> ReadRuleDownloads() => backend.ReadRuleDownloads();
 
     public async Task StartAsync(RoutingRequest request, CancellationToken cancellationToken = default)
     {
@@ -26,7 +28,7 @@ public sealed class ProcessRouter(IRoutingBackend backend)
             try
             {
                 await backend.StartAsync(request, cancellationToken);
-                Log.Information("Process routing started for {Count} executable paths", request.ExecutablePaths.Count);
+                Log.Debug("Process routing started for {Count} executable paths", request.ExecutablePaths.Count);
             }
             catch (Exception startError)
             {

@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace NPP.SandboxChecks;
@@ -124,6 +127,18 @@ internal sealed record ProxyObservation(string Protocol, string Host, int Port);
 
 internal sealed class SocksFixture : IAsyncDisposable
 {
+    internal const string ObservationTarget = "203.0.113.55";
+    internal const int ObservationHttpPort = 18080;
+    internal const int ObservationTlsPort = 18443;
+    internal const int ObservationResponseBytes = 65536;
+    private static readonly Lazy<X509Certificate2> ObservationCertificate = new(() =>
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=traffic-tls.example.test", key, HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        return new X509Certificate2(certificate.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.UserKeySet);
+    });
     private readonly TcpListener _tcp = new(IPAddress.Loopback, 0);
     private readonly UdpClient _udp = new(new IPEndPoint(IPAddress.Loopback, 0));
     private readonly CancellationTokenSource _stop = new();
@@ -185,7 +200,13 @@ internal sealed class SocksFixture : IAsyncDisposable
             {
                 Observations.Enqueue(new("TCP", host, port));
                 await stream.WriteAsync(new byte[] { 5, 0, 0, 1, 127, 0, 0, 1, 0, 0 }, _stop.Token);
-                await Wire.ServeMessageAsync(stream, "PROXIED", _stop.Token);
+                if (host == ObservationTarget && port is ObservationHttpPort or ObservationTlsPort)
+                {
+                    try { await ServeObservationAsync(stream, port, _stop.Token); }
+                    catch (Exception exception) when (!_stop.IsCancellationRequested) { Console.Error.WriteLine(exception); }
+                }
+                else
+                    await Wire.ServeMessageAsync(stream, "PROXIED", _stop.Token);
             }
             else if (header[1] == 3)
             {
@@ -198,6 +219,30 @@ internal sealed class SocksFixture : IAsyncDisposable
             else throw new InvalidDataException("Unexpected SOCKS command.");
         }
         catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private static async Task ServeObservationAsync(Stream stream, int port, CancellationToken token)
+    {
+        if (port == ObservationHttpPort)
+        {
+            await SendHttpResponseAsync(stream, token);
+            return;
+        }
+        using var tls = new SslStream(stream);
+        await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificate = ObservationCertificate.Value
+        }, token);
+        await SendHttpResponseAsync(tls, token);
+    }
+
+    private static async Task SendHttpResponseAsync(Stream stream, CancellationToken token)
+    {
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+        var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {ObservationResponseBytes}\r\nConnection: close\r\n\r\n");
+        await stream.WriteAsync(header, token);
+        await stream.WriteAsync(new byte[ObservationResponseBytes], token);
     }
 
     private async Task ReceiveUdpAsync()

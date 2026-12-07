@@ -97,7 +97,7 @@ public sealed class EmbeddedV2rayNService
                     process.EnableRaisingEvents = true;
                     IsStarting = false;
                     SetStatus("v2rayN 已就绪");
-                    Log.Information("Embedded v2rayN started: PID {ProcessId}, directory {Directory}", process.Id, RuntimeDirectory);
+                    Log.ForContext("LogCategory", "代理节点").Information("内置 v2rayN 已启动，PID {ProcessId}", process.Id);
                     return;
                 }
                 await Task.Delay(100, startup.Token);
@@ -148,7 +148,7 @@ public sealed class EmbeddedV2rayNService
             }
             SetStatus(error, canRetryStartup: true);
             if (!canceled)
-                Log.Error(exception, "Embedded v2rayN startup failed");
+                Log.ForContext("LogCategory", "代理节点").Error(exception, "内置 v2rayN 启动失败");
             throw;
         }
         finally

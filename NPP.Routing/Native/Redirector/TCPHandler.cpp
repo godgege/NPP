@@ -10,8 +10,10 @@ namespace
 	class TCPConnection
 	{
 	public:
-		TCPConnection(SOCKET client, const SOCKADDR_IN6& target, ProcessHandle process) :
-			clientSocket(client), target(target), clientProcess(move(process))
+		TCPConnection(SOCKET client, const SOCKADDR_IN6& target, ProcessHandle process,
+			ENDPOINT_ID id, DWORD processId, wstring processName, DownloadCounter downloads) :
+			clientSocket(client), target(target), clientProcess(move(process)), id(id), processId(processId),
+			processName(move(processName)), downloads(move(downloads))
 		{
 		}
 
@@ -98,8 +100,11 @@ namespace
 			thread uploadWorker;
 			try
 			{
-				if (!stopping.load(memory_order_acquire) && remote.Connect(&target) &&
-					!stopping.load(memory_order_acquire))
+				SocksHelper::TCP::ConnectFailure failure;
+				const bool connected = !stopping.load(memory_order_acquire) && remote.Connect(&target, failure);
+				if (!connected && !stopping.load(memory_order_acquire))
+					LogProxyFailure(failure);
+				if (connected && !stopping.load(memory_order_acquire))
 				{
 					uploadWorker = thread([this] {
 						if (!PumpToRemote())
@@ -117,9 +122,55 @@ namespace
 
 			if (uploadWorker.joinable())
 				uploadWorker.join();
+			if (sentData || receivedData)
+				LogAccess("TCP", {});
 			remote.Stop();
 			CloseClient();
 			finished.store(true, memory_order_release);
+		}
+
+		void LogProxyFailure(const SocksHelper::TCP::ConnectFailure& failure)
+		{
+			{
+				lock_guard<mutex> lock(clientLock);
+				if (clientClosed)
+					return;
+			}
+
+			wchar_t address[128]{};
+			DWORD addressLength = static_cast<DWORD>(size(address));
+			const DWORD targetLength = target.sin6_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
+			WSAAddressToStringW(reinterpret_cast<PSOCKADDR>(&target), targetLength, nullptr, address, &addressLength);
+			char name[4 * MAX_PATH]{};
+			WideCharToMultiByte(CP_UTF8, 0, processName.c_str(), -1, name, sizeof(name), nullptr, nullptr);
+			char reply[7]{};
+			if (failure.reply >= 0)
+				sprintf_s(reply, "[0x%02X]", static_cast<unsigned int>(failure.reply));
+			printf("[Redirector][EventHandler][tcpProxyFailed][%llu][%lu][%ls][%s]%s %s\n",
+				id, processId, address, failure.stage, reply, name);
+			fflush(stdout);
+		}
+
+		void LogAccess(const char* protocol, const string& host) noexcept
+		{
+			if (!accessLogged.exchange(true, memory_order_relaxed))
+				WriteTrafficObservation("tcpAccess", id, processId, processName, target, protocol, host);
+		}
+
+		void ObserveRequest(const char* buffer, int length) noexcept
+		{
+			if (!targetName) return;
+			try
+			{
+				const auto host = targetName->Observe(string_view(buffer, static_cast<size_t>(length)));
+				if (!host) return;
+				LogAccess(host->empty() ? "TCP" : targetName->Protocol(), *host);
+			}
+			catch (...)
+			{
+				LogAccess("TCP", {});
+			}
+			targetName.reset();
 		}
 
 		bool PumpFromRemote()
@@ -135,6 +186,9 @@ namespace
 				}
 				if (length == SOCKET_ERROR || !SendAllClient(buffer, length))
 					return false;
+				receivedData = true;
+				if (!outboundStarted.load(memory_order_acquire))
+					LogAccess("TCP", {});
 			}
 			return false;
 		}
@@ -162,8 +216,13 @@ namespace
 					clientSendFinished = true;
 					return !clientClosed;
 				}
-				if (length == SOCKET_ERROR || !SendAllRemote(buffer, length))
+				if (length == SOCKET_ERROR)
 					return false;
+				outboundStarted.store(true, memory_order_release);
+				if (!SendAllRemote(buffer, length))
+					return false;
+				sentData = true;
+				ObserveRequest(buffer, length);
 			}
 			return false;
 		}
@@ -184,6 +243,7 @@ namespace
 				const int current = send(client, buffer + sent, length - sent, 0);
 				if (current <= 0)
 					return false;
+				downloads->fetch_add(current, memory_order_relaxed);
 				sent += current;
 			}
 			return sent == length;
@@ -219,6 +279,15 @@ namespace
 		bool clientSendFinished = false;
 		SOCKADDR_IN6 target{};
 		ProcessHandle clientProcess;
+		const ENDPOINT_ID id;
+		const DWORD processId;
+		const wstring processName;
+		const DownloadCounter downloads;
+		optional<TcpTargetName> targetName{ in_place };
+		atomic_bool accessLogged = false;
+		atomic_bool outboundStarted = false;
+		bool sentData = false;
+		bool receivedData = false;
 		PTP_WAIT processWait = nullptr;
 		SocksHelper::TCP remote;
 		atomic_bool stopping = false;
@@ -245,8 +314,11 @@ namespace
 	struct PendingRoute
 	{
 		ENDPOINT_ID id;
+		DWORD processId;
 		SOCKADDR_IN6 target;
 		ProcessHandle process;
+		wstring processName;
+		DownloadCounter downloads;
 	};
 
 	map<RouteKey, PendingRoute> routes;
@@ -327,9 +399,9 @@ namespace
 				return;
 			}
 
-			auto [id, target, process] = move(route->second);
+		auto [id, processId, target, process, processName, downloads] = move(route->second);
 			routes.erase(route);
-			context = make_shared<TCPConnection>(accepted, target, move(process));
+		context = make_shared<TCPConnection>(accepted, target, move(process), id, processId, move(processName), move(downloads));
 			accepted = INVALID_SOCKET;
 			if (!connections.emplace(id, context).second)
 				return;
@@ -500,12 +572,13 @@ void TCPHandler::FREE()
 	FreeLocked();
 }
 
-void TCPHandler::CreateHandler(ENDPOINT_ID id, DWORD processId, SOCKADDR_IN6 client, SOCKADDR_IN6 remote)
+void TCPHandler::CreateHandler(ENDPOINT_ID id, DWORD processId, SOCKADDR_IN6 client, SOCKADDR_IN6 remote,
+	wstring processName, DownloadCounter downloads)
 {
 	ProcessHandle process(OpenProcess(SYNCHRONIZE, FALSE, processId), CloseHandle);
 	lock_guard<mutex> lock(stateLock);
 	if (listenSocket != INVALID_SOCKET)
-		routes.insert_or_assign(GetRouteKey(client), PendingRoute{ id, remote, move(process) });
+		routes.insert_or_assign(GetRouteKey(client), PendingRoute{ id, processId, remote, move(process), move(processName), move(downloads) });
 }
 
 bool TCPHandler::DeleteHandler(ENDPOINT_ID id, SOCKADDR_IN6 client)

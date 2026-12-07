@@ -21,8 +21,11 @@ public static class ApplicationData
         // Only these old locations are read for the first-run import.
         var previous = Path.Combine(localApplicationData, "NetchX", "NPP");
         if (!portable)
-            foreach (var directory in new[] { "data", "logging", "clients" }) CopyMissing(previous, target, directory);
-        foreach (var directory in new[] { "data", "logging" }) CopyMissing(applicationDirectory, target, directory);
+        {
+            CopyMissing(previous, target, "data");
+            CopyMissing(previous, target, "clients");
+        }
+        CopyMissing(applicationDirectory, target, "data");
         File.WriteAllText(marker, "1");
         return target;
     }

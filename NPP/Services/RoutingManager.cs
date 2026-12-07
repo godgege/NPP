@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using System.Diagnostics;
 using Microsoft.UI.Dispatching;
 using NPP.Models;
 using NPP.Routing;
@@ -9,8 +10,6 @@ namespace NPP.Services;
 
 public partial class RoutingManager : ObservableObject
 {
-    private const ulong TrafficLogStepBytes = 1024 * 1024;
-
     private readonly ProcessRouter _router;
     private readonly ApplicationState _appState;
     private readonly DispatcherQueue _dispatcherQueue;
@@ -29,6 +28,7 @@ public partial class RoutingManager : ObservableObject
     public bool CanStartStop => CurrentState is RoutingState.Stopped or RoutingState.Running;
 
     public IReadOnlyList<string> CurrentProcessNames => _currentProcessNames;
+    internal event Action<IReadOnlyDictionary<string, double>>? RuleDownloadRatesUpdated;
 
     public RoutingManager(ProcessRouter router, ApplicationState appState)
     {
@@ -39,6 +39,7 @@ public partial class RoutingManager : ObservableObject
 
     public async Task<bool> StartAsync(string proxyHost, string proxyPort, IReadOnlyCollection<ProcessEntry> processes)
     {
+        var log = Log.ForContext("LogCategory", "应用分流");
         await _operationLock.WaitAsync();
         try
         {
@@ -82,19 +83,18 @@ public partial class RoutingManager : ObservableObject
             StatusText = "启动中...";
             var options = _appState.Settings.Routing.Advanced with { };
             var paths = selectedProcesses.Select(process => process.FullPath).ToArray();
-            Log.Information("Starting process routing -> {Host}:{Port}, processes: {Processes}",
-                proxyHost, port, string.Join(", ", _currentProcessNames));
-            await _router.StartAsync(new RoutingRequest(new ProxyEndpoint(proxyHost, port), paths, options));
+            var endpoint = new ProxyEndpoint(proxyHost, port);
+            await _router.StartAsync(new RoutingRequest(endpoint, paths, options));
             CurrentState = RoutingState.Running;
             StatusText = "运行中 - 暂无转发流量";
+            log.Information("已启用 {Count} 条程序路径规则，代理 {Endpoint}。等待应用建立连接。", paths.Length, endpoint.Display);
             StartTrafficMonitor();
-            Log.Information("Redirector started successfully");
             return true;
         }
         catch (Exception ex)
         {
             await StopTrafficMonitorAsync();
-            Log.Error(ex, "Redirector start failed");
+            log.Error(ex, "无法启用应用分流，代理地址 {Host}，端口 {Port}", proxyHost, proxyPort);
             if (_router.IsStopped)
             {
                 _currentProcessNames = Array.Empty<string>();
@@ -128,6 +128,7 @@ public partial class RoutingManager : ObservableObject
 
     private async Task<bool> StopCoreAsync(bool throwOnFailure)
     {
+        var log = Log.ForContext("LogCategory", "应用分流");
         await _operationLock.WaitAsync();
         try
         {
@@ -140,12 +141,12 @@ public partial class RoutingManager : ObservableObject
             OnPropertyChanged(nameof(CurrentProcessNames));
             CurrentState = RoutingState.Stopped;
             StatusText = "已停止";
-            Log.Information("Redirector stopped");
+            log.Information("应用分流已停止");
             return true;
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Redirector stop failed");
+            log.Error(ex, "停止应用分流失败");
             StatusText = $"停止失败: {GetFailureMessage(ex)}";
             CurrentState = RoutingState.Running;
             if (throwOnFailure)
@@ -206,7 +207,9 @@ public partial class RoutingManager : ObservableObject
 
     private async Task MonitorTrafficAsync(CancellationToken token)
     {
-        ulong lastLoggedTotal = 0;
+        var hasLoggedTraffic = false;
+        var previousTotals = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        var lastSample = Stopwatch.GetTimestamp();
 
         while (true)
         {
@@ -221,16 +224,37 @@ public partial class RoutingManager : ObservableObject
                 ? "运行中 - 暂无转发流量"
                 : $"运行中 - 上传 {FormatBytes(upload)} / 下载 {FormatBytes(download)}");
 
-            if (total > 0 && (lastLoggedTotal == 0 || total - lastLoggedTotal >= TrafficLogStepBytes))
+            if (total > 0 && !hasLoggedTraffic)
             {
-                Log.Debug("Redirector traffic: UP {Upload}, DOWN {Download}",
+                Log.ForContext("LogCategory", "分流流量").Information("已检测到转发流量，上传 {Upload}，下载 {Download}",
                     FormatBytes(upload), FormatBytes(download));
-                lastLoggedTotal = total;
+                hasLoggedTraffic = true;
             }
+
+            var now = Stopwatch.GetTimestamp();
+            var rules = _router.ReadRuleDownloads();
+            if (rules.Count == 0) continue;
+            var seconds = Stopwatch.GetElapsedTime(lastSample, now).TotalSeconds;
+            lastSample = now;
+
+            var rates = new Dictionary<string, double>(rules.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in rules)
+            {
+                var previous = previousTotals.GetValueOrDefault(rule.ExecutablePath);
+                rates[rule.ExecutablePath] = rule.Bytes >= previous ? (rule.Bytes - previous) / seconds : 0;
+                previousTotals[rule.ExecutablePath] = rule.Bytes;
+            }
+            void PublishRates()
+            {
+                if (!token.IsCancellationRequested)
+                    RuleDownloadRatesUpdated?.Invoke(rates);
+            }
+            if (_dispatcherQueue.HasThreadAccess) PublishRates();
+            else _dispatcherQueue.TryEnqueue(PublishRates);
         }
     }
 
-    private static string FormatBytes(ulong bytes)
+    internal static string FormatBytes(ulong bytes)
     {
         string[] suffixes = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
         var value = (double)bytes;

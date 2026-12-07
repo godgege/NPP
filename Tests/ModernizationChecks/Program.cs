@@ -7,6 +7,8 @@ using NPP.Models;
 using NPP.Routing;
 using NPP.Routing.Connectivity;
 using NPP.Routing.Interop;
+using NPP.Services;
+using Serilog;
 
 var passed = 0;
 void Check(bool condition, string message)
@@ -70,15 +72,83 @@ var previousSettings = """
 """;
 File.WriteAllText(Path.Combine(previousData, "data", "settings.json"), previousSettings);
 File.WriteAllText(Path.Combine(previousData, "clients", "v2rayN", "guiConfigs", "settings.json"), "saved nodes");
+var previousLogs = Directory.CreateDirectory(Path.Combine(previousData, "logging")).FullName;
+File.WriteAllText(Path.Combine(previousLogs, "application20261001.log"), "previous-profile log");
+var applicationLogs = Directory.CreateDirectory(Path.Combine(application, "logging")).FullName;
+File.WriteAllText(Path.Combine(applicationLogs, "application20261002.log"), "previous application-directory log");
+var activeLogs = Directory.CreateDirectory(Path.Combine(ApplicationData.Resolve(application, localData), "logging")).FullName;
+File.WriteAllText(Path.Combine(activeLogs, "application.log"), "old log");
+File.WriteAllText(Path.Combine(activeLogs, "application20261101.log"), "old daily log");
+File.WriteAllText(Path.Combine(activeLogs, "application-notes.log"), "unrelated log");
 var data = ApplicationData.Prepare(application, localData);
+var sessionLogs = new SessionLogFiles(data);
+sessionLogs.DeletePreviousLogs();
 Check(data == Path.Combine(localData, "NPP"), "normal execution uses the new NPP data directory");
+Check(Directory.GetFiles(activeLogs).Select(Path.GetFileName).SequenceEqual(new[] { "application-notes.log" }),
+    "startup removes old NPP logs, skips unrelated files, and does not import old logs");
 var importedNodes = Path.Combine(data, "clients", "v2rayN", "guiConfigs", "settings.json");
 Check(File.ReadAllText(importedNodes) == "saved nodes", "node data is copied without rewriting the old profile");
 Check(File.ReadAllText(Path.Combine(previousData, "data", "settings.json")) == previousSettings,
     "the import preserves the previous settings source");
 File.Delete(importedNodes);
-ApplicationData.Prepare(application, localData);
+var lockedLog = Path.Combine(activeLogs, "application20261102.log");
+File.WriteAllText(lockedLog, "locked log");
+using (File.Open(lockedLog, FileMode.Open, FileAccess.Read, FileShare.Read))
+{
+    var otherLog = Path.Combine(activeLogs, "application20261103.log");
+    File.WriteAllText(otherLog, "another old daily log");
+    ApplicationData.Prepare(application, localData);
+    sessionLogs.DeletePreviousLogs();
+    Check(File.Exists(lockedLog) && !File.Exists(otherLog), "one locked log does not prevent cleanup of other logs");
+}
+sessionLogs.DeletePreviousLogs();
+Check(!File.Exists(lockedLog), "startup retries cleanup after the one-time import and the file is unlocked");
 Check(!File.Exists(importedNodes), "the one-time import does not resurrect intentionally removed node files");
+
+var uiLogs = new UiLogSink();
+var logging = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(uiLogs);
+sessionLogs.AddFileSink(logging);
+using (var logger = logging.CreateLogger())
+{
+    logger.ForContext("LogCategory", "代理连通").Information("代理连通测试成功");
+    logger.Debug("{NativeOutput:l}", @"[Redirector][EventHandler][tcpProxyConnected][17][40][[2001:db8::1]:443][ok] C:\Apps\示例.exe");
+    logger.Warning("{NativeOutput:l}", @"[Redirector][EventHandler][tcpProxyFailed][18][40][1.2.3.4:443][handshake] C:\Apps\示例.exe");
+    logger.Debug("{NativeOutput:l}", "[Redirector][EventHandler][tcpClosed][18][40]");
+    var summary = uiLogs.ReadSnapshot(false, false, -1, "")!.Entries;
+    Check(summary.Count == 2 && summary[0].Category == "TCP 代理失败" && summary[1].Category == "代理连通",
+        "the log summary shows actionable failures and named events without routine process noise");
+    var issues = uiLogs.ReadSnapshot(true, true, -1, "40")!.Entries;
+    Check(issues.Count == 1 && issues[0].Message.Contains("SOCKS5 握手失败"), "warnings can be filtered and searched by PID");
+    var processLogs = uiLogs.ReadSnapshot(true, false, -1, "示例.exe")!.Entries;
+    Check(processLogs.Count == 2 && processLogs[1].Message.Contains("示例.exe → [2001:db8::1]:443"),
+        "process details show only relevant events with the executable name and IPv6 destination");
+    logger.Warning("{NativeOutput:l}", @"[Redirector][EventHandler][tcpProxyFailed][19][40][1.2.3.4:443][targetConnect][0x05] C:\Apps\示例.exe");
+    Check(uiLogs.ReadSnapshot(false, true, -1, "0x05")!.Entries.Single().Message.Contains("目标端口拒绝连接"),
+        "SOCKS5 rejection codes are shown with the associated process and destination");
+}
+var firstLog = File.ReadAllText(sessionLogs.FindLatestFile()!);
+Check(firstLog.Contains("tcpProxyFailed") && !firstLog.Contains("tcpProxyConnected"),
+    "local logs keep warnings while successful per-connection details remain in memory");
+
+var rollingSession = new SessionLogFiles(data);
+var rollingConfiguration = new LoggerConfiguration();
+rollingSession.AddFileSink(rollingConfiguration);
+rollingSession.DeletePreviousLogs();
+Check(sessionLogs.FindLatestFile() is null && rollingSession.FindLatestFile() is not null,
+    "a new session removes the preceding session file and keeps its own file");
+using (var logger = rollingConfiguration.CreateLogger())
+{
+    var payload = new string('x', 32 * 1024);
+    for (var index = 0; index < 550; index++)
+        logger.Information("{Index} {Payload}", index, payload);
+}
+var rollingFiles = new DirectoryInfo(activeLogs).GetFiles("application-session-*.log");
+Check(rollingFiles.Length == 2 && rollingFiles.Sum(file => file.Length) < 11 * 1024 * 1024 &&
+      File.ReadAllText(rollingSession.FindLatestFile()!).Contains("549 "),
+    "size rollover retains the two newest files and continues saving new events");
+new SessionLogFiles(data).DeletePreviousLogs();
+Check(rollingSession.FindLatestFile() is null && File.Exists(Path.Combine(activeLogs, "application-notes.log")),
+    "startup also removes the preceding session's rolled files while preserving unrelated files");
 
 var state = new ApplicationState(application, Path.Combine(application, "NPP.exe"), data);
 var store = new SettingsStore(state);
@@ -216,9 +286,16 @@ using (var savedSnapshot = JsonDocument.Parse(File.ReadAllText(snapshotStore.Fil
 var portable = Path.Combine(root, "portable");
 Directory.CreateDirectory(Path.Combine(portable, "current"));
 File.WriteAllText(Path.Combine(portable, ".portable"), string.Empty);
+var portableLogs = Directory.CreateDirectory(Path.Combine(portable, "logging")).FullName;
+var portableLog = Path.Combine(portableLogs, "application20261104.log");
+var installedLog = Path.Combine(activeLogs, "application20261104.log");
+File.WriteAllText(portableLog, "portable log");
+File.WriteAllText(installedLog, "installed log");
 var portableData = ApplicationData.Prepare(Path.Combine(portable, "current"), localData);
+new SessionLogFiles(portableData).DeletePreviousLogs();
 Check(portableData == portable && !File.Exists(Path.Combine(portable, "data", "settings.json")),
     "a portable instance remains isolated from the installed profile");
+Check(!File.Exists(portableLog) && File.Exists(installedLog), "portable startup only cleans logs in its own profile");
 var blocked = Path.Combine(root, "blocked-data");
 File.WriteAllText(blocked, "not a directory");
 var unwritable = new SettingsStore(new ApplicationState(application, state.ExecutablePath, blocked));

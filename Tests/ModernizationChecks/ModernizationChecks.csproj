@@ -8,10 +8,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Serilog.Sinks.File" Version="5.0.0" />
     <ProjectReference Include="..\..\NPP.Routing\NPP.Routing.csproj" />
     <ProjectReference Include="..\..\NPP.Nodes\NPP.Nodes.csproj" />
     <Compile Include="..\..\NPP\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
     <Compile Include="..\..\NPP\Models\ApplicationState.cs" Link="ApplicationState.cs" />
     <Compile Include="..\..\NPP\Models\ApplicationVersion.cs" Link="ApplicationVersion.cs" />
+    <Compile Include="..\..\NPP\Services\UiLogSink.cs" Link="UiLogSink.cs" />
   </ItemGroup>
 </Project>

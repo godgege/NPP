@@ -109,6 +109,7 @@
     <ClCompile Include="Redirector.cpp" />
     <ClCompile Include="SocksHelper.cpp" />
     <ClCompile Include="TCPHandler.cpp" />
+    <ClCompile Include="TrafficObservation.cpp" />
     <ClCompile Include="Utils.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -118,6 +119,7 @@
     <ClInclude Include="Based.h" />
     <ClInclude Include="SocksHelper.h" />
     <ClInclude Include="TCPHandler.h" />
+    <ClInclude Include="TrafficObservation.h" />
     <ClInclude Include="Utils.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

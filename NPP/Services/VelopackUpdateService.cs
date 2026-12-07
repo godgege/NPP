@@ -56,7 +56,7 @@ public sealed class VelopackUpdateService : ObservableObject, IDisposable
         {
             var manager = CreateManager(includePrerelease: false);
             _updateManager = manager;
-            Log.Information(
+            Log.Debug(
                 "Velopack update service initialized: installed={IsInstalled}, portable={IsPortable}, version={CurrentVersion}",
                 manager.IsInstalled,
                 manager.IsPortable,

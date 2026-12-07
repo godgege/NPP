@@ -15,11 +15,14 @@ if (@(Get-Process NPP,v2rayN -ErrorAction SilentlyContinue).Count -ne 0) {
 }
 $settingsPath = Join-Path $env:LOCALAPPDATA 'NPP\data\settings.json'
 Copy-Item -LiteralPath $settingsPath -Destination (Join-Path $AuditDirectory 'settings-after-gui.json') -Force
-$log = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'NPP\logging') -Filter 'application*.log' |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($log) {
-    Get-Content -LiteralPath $log.FullName -Encoding UTF8 -Tail 140 |
-        Set-Content (Join-Path $AuditDirectory 'lifecycle-log-tail-final.txt') -Encoding UTF8
+$logDirectory = Join-Path $env:LOCALAPPDATA 'NPP\logging'
+if (Test-Path -LiteralPath $logDirectory -PathType Container) {
+    $log = Get-ChildItem -LiteralPath $logDirectory -Filter 'application*.log' -File |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($log) {
+        Get-Content -LiteralPath $log.FullName -Encoding UTF8 -Tail 140 |
+            Set-Content (Join-Path $AuditDirectory 'lifecycle-log-tail-final.txt') -Encoding UTF8
+    }
 }
 Copy-Item -LiteralPath $original -Destination $settingsPath -Force
 if (Test-Path (Join-Path $AuditDirectory 'settings-before.bak')) {

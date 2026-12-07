@@ -1,5 +1,6 @@
 using Microsoft.UI.Dispatching;
 using NPP.Services;
+using Serilog;
 using Velopack;
 
 namespace NPP;
@@ -54,6 +55,7 @@ public static class Program
         }
         finally
         {
+            Log.CloseAndFlush();
             ActivationEvent.Dispose();
             _singleInstanceMutex.ReleaseMutex();
             _singleInstanceMutex.Dispose();

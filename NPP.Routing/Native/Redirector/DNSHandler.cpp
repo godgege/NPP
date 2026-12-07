@@ -44,13 +44,14 @@ namespace
 	{
 	public:
 		DNSJob(ENDPOINT_ID id, const SOCKADDR_IN6& target, const char* packet, int length,
-			PNF_UDP_OPTIONS options, const SOCKADDR_IN6& server, bool proxy) :
+			PNF_UDP_OPTIONS options, const SOCKADDR_IN6& server, bool proxy, DownloadCounter downloads) :
 			id(id),
 			target(target),
 			packet(packet, packet + length),
 			option(GetOptionSize(options)),
 			server(server),
-			proxy(proxy)
+			proxy(proxy),
+			downloads(move(downloads))
 		{
 			memcpy(option.data(), options, option.size());
 		}
@@ -125,9 +126,10 @@ namespace
 
 		void PostReceive(const char* buffer, int length, stop_token token)
 		{
-			if (length > 0 && !IsCancelled(token))
-				nf_udpPostReceive(id, reinterpret_cast<PBYTE>(&target), buffer, length,
-					reinterpret_cast<PNF_UDP_OPTIONS>(option.data()));
+			if (length <= 0 || IsCancelled(token)) return;
+			if (nf_udpPostReceive(id, reinterpret_cast<PBYTE>(&target), buffer, length,
+				reinterpret_cast<PNF_UDP_OPTIONS>(option.data())) == NF_STATUS_SUCCESS && downloads)
+				downloads->fetch_add(length, memory_order_relaxed);
 		}
 
 		void HandleDirect(stop_token token)
@@ -218,6 +220,7 @@ namespace
 		vector<unsigned char> option;
 		SOCKADDR_IN6 server{};
 		bool proxy;
+		DownloadCounter downloads;
 		atomic_bool cancelled{ false };
 		atomic_bool finished{ false };
 		SocksHelper::UDP remote;
@@ -337,7 +340,7 @@ bool DNSHandler::IsDNS(PSOCKADDR_IN6 target)
 }
 
 void DNSHandler::CreateHandler(ENDPOINT_ID id, PSOCKADDR_IN6 target, const char* packet, int length,
-	PNF_UDP_OPTIONS options)
+	PNF_UDP_OPTIONS options, DownloadCounter downloads)
 {
 	if (target == nullptr || packet == nullptr || length <= 0 || options == nullptr || options->optionsLength < 0)
 		return;
@@ -353,7 +356,7 @@ void DNSHandler::CreateHandler(ENDPOINT_ID id, PSOCKADDR_IN6 target, const char*
 			if (!acceptingJobs || !activeEndpoints.contains(id))
 				return;
 
-			job = make_shared<DNSJob>(id, *target, packet, length, options, dnsAddr, dnsProx);
+			job = make_shared<DNSJob>(id, *target, packet, length, options, dnsAddr, dnsProx, move(downloads));
 			registeredJob = dnsJobs.emplace(id, job);
 			try
 			{

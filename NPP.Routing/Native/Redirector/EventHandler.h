@@ -7,6 +7,7 @@
 bool eh_init();
 void eh_begin_shutdown();
 void eh_free();
+size_t eh_read_downloads(ULONG64* values, size_t capacity);
 
 void threadStart();
 void threadEnd();

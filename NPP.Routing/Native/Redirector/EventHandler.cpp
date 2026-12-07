@@ -22,7 +22,13 @@ namespace
 	constexpr size_t MaxProcessTreeDepth = 32;
 	atomic_bool callbackShutdown = true;
 	atomic_uint callbackCount = 0;
-	vector<wregex> compiledHandleRules;
+	struct CompiledRule
+	{
+		wregex pattern;
+		DownloadCounter downloads = make_shared<atomic_ullong>(0);
+	};
+
+	vector<CompiledRule> compiledHandleRules;
 
 	void LeaveCallback()
 	{
@@ -65,18 +71,25 @@ namespace
 
 	struct UDPContext
 	{
-		explicit UDPContext(ENDPOINT_ID id) : id(id)
+		UDPContext(ENDPOINT_ID id, DWORD processId, wstring processName, DownloadCounter downloads) :
+			id(id), processId(processId), processName(move(processName)), downloads(move(downloads))
 		{
 		}
 
 		~UDPContext();
 		bool Send(PSOCKADDR_IN6 target, const char* buffer, int length, PNF_UDP_OPTIONS options);
 		void Stop();
+		void ObserveDns(const SOCKADDR_IN6& target, const char* buffer, int length) const noexcept;
+		const DownloadCounter& Downloads() const noexcept { return downloads; }
 
 	private:
 		void Receive();
 
 		ENDPOINT_ID id;
+		DWORD processId;
+		wstring processName;
+		DownloadCounter downloads;
+		optional<SOCKADDR_IN6> lastLoggedTarget;
 		mutex operationLock;
 		atomic_bool stopping = false;
 		SocksHelper::UDP remote;
@@ -127,7 +140,27 @@ bool UDPContext::Send(PSOCKADDR_IN6 target, const char* buffer, int length, PNF_
 		}
 	}
 
-	return remote.Send(target, buffer, length) == length;
+	if (remote.Send(target, buffer, length) != length)
+		return false;
+	const auto targetLength = target->sin6_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
+	if (!lastLoggedTarget || memcmp(&*lastLoggedTarget, target, targetLength) != 0)
+	{
+		lastLoggedTarget = *target;
+		WriteTrafficObservation("udpAccess", id, processId, processName, *target, "UDP", {});
+	}
+	return true;
+}
+
+void UDPContext::ObserveDns(const SOCKADDR_IN6& target, const char* buffer, int length) const noexcept
+{
+	if (buffer == nullptr || length <= 0) return;
+	try
+	{
+		const auto name = ReadDnsQuestion(string_view(buffer, static_cast<size_t>(length)));
+		if (!name.empty())
+			WriteTrafficObservation("dnsQuery", id, processId, processName, target, "DNS", name);
+	}
+	catch (...) { /* Diagnostics must not interfere with forwarding. */ }
 }
 
 void UDPContext::Stop()
@@ -160,8 +193,9 @@ void UDPContext::Receive()
 			break;
 
 		DL += length;
-		nf_udpPostReceive(id, reinterpret_cast<unsigned char*>(&target), buffer.data(), length,
-			reinterpret_cast<PNF_UDP_OPTIONS>(option.data()));
+		if (nf_udpPostReceive(id, reinterpret_cast<unsigned char*>(&target), buffer.data(), length,
+			reinterpret_cast<PNF_UDP_OPTIONS>(option.data())) == NF_STATUS_SUCCESS)
+			downloads->fetch_add(length, memory_order_relaxed);
 	}
 
 	remote.Stop();
@@ -248,10 +282,8 @@ bool TryGetProcessIdentity(DWORD id, wstring& name, FILETIME& creationTime)
 	return true;
 }
 
-bool checkBypassName(DWORD id)
+bool checkBypassName(const wstring& name)
 {
-	auto name = GetProcessName(id);
-
 	for (size_t i = 0; i < bypassList.size(); i++)
 	{
 		if (regex_search(name, wregex(bypassList[i])))
@@ -263,31 +295,33 @@ bool checkBypassName(DWORD id)
 	return false;
 }
 
-bool matchesHandleName(const wstring& name)
+DownloadCounter matchHandleName(const wstring& name)
 {
 	for (const auto& rule : compiledHandleRules)
 	{
-		if (regex_search(name, rule))
-		{
-			return true;
-		}
+		if (regex_search(name, rule.pattern))
+			return rule.downloads;
 	}
 
-	return false;
+	return {};
 }
 
-bool matchesHandleName(DWORD id)
+size_t eh_read_downloads(ULONG64* values, size_t capacity)
 {
-	return matchesHandleName(GetProcessName(id));
+	CallbackGuard guard;
+	if (!guard || values == nullptr || capacity < compiledHandleRules.size()) return 0;
+	for (size_t i = 0; i < compiledHandleRules.size(); ++i)
+		values[i] = compiledHandleRules[i].downloads->load(memory_order_relaxed);
+	return compiledHandleRules.size();
 }
 
-bool checkHandleName(DWORD id)
+DownloadCounter findHandleRule(DWORD id, const wstring& name)
 {
-	if (matchesHandleName(id))
-		return true;
+	if (auto rule = matchHandleName(name))
+		return rule;
 
 	if (!filterParent)
-		return false;
+		return {};
 
 	PROCESSENTRY32W PE;
 	memset(&PE, 0, sizeof(PROCESSENTRY32W));
@@ -295,12 +329,12 @@ bool checkHandleName(DWORD id)
 
 	auto hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
 	if (hSnapshot == INVALID_HANDLE_VALUE)
-		return false;
+		return {};
 
 	if (!Process32FirstW(hSnapshot, &PE))
 	{
 		CloseHandle(hSnapshot);
-		return false;
+		return {};
 	}
 
 	map<DWORD, DWORD> parentByProcessId;
@@ -315,7 +349,7 @@ bool checkHandleName(DWORD id)
 	wstring currentName;
 	FILETIME currentCreationTime{};
 	if (!TryGetProcessIdentity(currentId, currentName, currentCreationTime))
-		return false;
+		return {};
 
 	for (size_t depth = 0; depth < MaxProcessTreeDepth; depth++)
 	{
@@ -333,14 +367,14 @@ bool checkHandleName(DWORD id)
 			CompareFileTime(&parentCreationTime, &currentCreationTime) > 0)
 			break;
 
-		if (matchesHandleName(parentName))
-			return true;
+		if (auto rule = matchHandleName(parentName))
+			return rule;
 
 		currentId = parentId;
 		currentCreationTime = parentCreationTime;
 	}
 
-	return false;
+	return {};
 }
 
 bool eh_init()
@@ -354,7 +388,7 @@ bool eh_init()
 	{
 		compiledHandleRules.reserve(handleList.size());
 		for (const auto& rule : handleList)
-			compiledHandleRules.emplace_back(rule, regex_constants::ECMAScript | regex_constants::icase);
+			compiledHandleRules.push_back({ wregex(rule, regex_constants::ECMAScript | regex_constants::icase) });
 	}
 	catch (const regex_error&)
 	{
@@ -443,15 +477,17 @@ void tcpConnectRequest(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 		return;
 	}
 
-	if (checkBypassName(info->processId))
+	const auto processName = GetProcessName(info->processId);
+	if (checkBypassName(processName))
 	{
 		nf_tcpDisableFiltering(id);
 
-		wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "][checkBypassName] " << GetProcessName(info->processId) << endl;
+		wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "][checkBypassName] " << processName << endl;
 		return;
 	}
 
-	if (!checkHandleName(info->processId))
+	auto downloads = findHandleRule(info->processId, processName);
+	if (!downloads)
 	{
 		nf_tcpDisableFiltering(id);
 
@@ -459,7 +495,7 @@ void tcpConnectRequest(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 		// applications remain diagnosable without writing one line per flow.
 		auto unmatchedCount = ++UNMATCHED_TCP;
 		if ((unmatchedCount & (unmatchedCount - 1)) == 0)
-			wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "][!checkHandleName][sample " << unmatchedCount << "] " << GetProcessName(info->processId) << endl;
+			wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "][!checkHandleName][sample " << unmatchedCount << "] " << processName << endl;
 		return;
 	}
 
@@ -494,17 +530,14 @@ void tcpConnectRequest(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 
 	// Connect indication alone does not report tcpClosed for redirected sockets.
 	info->filteringFlag |= NF_FILTER;
-	TCPHandler::CreateHandler(id, info->processId, client, remote);
-	wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "] " << ConvertIP((PSOCKADDR)&client) << " -> " << ConvertIP((PSOCKADDR)&remote) << endl;
+	TCPHandler::CreateHandler(id, info->processId, client, remote, processName, move(downloads));
+	wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "][target " << ConvertIP((PSOCKADDR)&remote) << "] " << processName << endl;
 }
 
 void tcpConnected(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 {
-	CallbackGuard guard;
-	if (!guard)
-		return;
-
-	wcout << "[Redirector][EventHandler][tcpConnected][" << id << "][" << info->processId << "][" << ConvertIP((PSOCKADDR)info->remoteAddress) << "] " << GetProcessName(info->processId) << endl;
+	UNREFERENCED_PARAMETER(id);
+	UNREFERENCED_PARAMETER(info);
 }
 
 void tcpCanSend(ENDPOINT_ID id)
@@ -556,8 +589,7 @@ void tcpClosed(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 	SOCKADDR_IN6 client;
 	memcpy(&client, info->localAddress, sizeof(SOCKADDR_IN6));
 
-	if (TCPHandler::DeleteHandler(id, client))
-		printf("[Redirector][EventHandler][tcpClosed][%llu][%lu]\n", id, info->processId);
+	TCPHandler::DeleteHandler(id, client);
 }
 
 void udpCreated(ENDPOINT_ID id, PNF_UDP_CONN_INFO info)
@@ -580,28 +612,30 @@ void udpCreated(ENDPOINT_ID id, PNF_UDP_CONN_INFO info)
 		return;
 	}
 
-	if (checkBypassName(info->processId))
+	auto processName = GetProcessName(info->processId);
+	if (checkBypassName(processName))
 	{
 		if (dnsOnly) nf_udpDisableFiltering(id);
 
-		wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "][checkBypassName] " << GetProcessName(info->processId) << endl;
+		wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "][checkBypassName] " << processName << endl;
 		return;
 	}
 
-	if (!checkHandleName(info->processId))
+	auto downloads = findHandleRule(info->processId, processName);
+	if (!downloads)
 	{
 		if (dnsOnly) nf_udpDisableFiltering(id);
 
 		auto unmatchedCount = ++UNMATCHED_UDP;
 		if ((unmatchedCount & (unmatchedCount - 1)) == 0)
-			wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "][!checkHandleName][sample " << unmatchedCount << "] " << GetProcessName(info->processId) << endl;
+			wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "][!checkHandleName][sample " << unmatchedCount << "] " << processName << endl;
 		return;
 	}
 
-	wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "] " << GetProcessName(info->processId) << endl;
+	wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "] " << processName << endl;
 
 	DNSHandler::Activate(id);
-	auto context = make_shared<UDPContext>(id);
+	auto context = make_shared<UDPContext>(id, info->processId, move(processName), move(downloads));
 	shared_ptr<UDPContext> oldContext;
 	{
 		lock_guard<mutex> lock(udpContextLock);
@@ -646,6 +680,14 @@ void udpSend(ENDPOINT_ID id, const unsigned char* target, const char* buffer, in
 	if (!guard)
 		return;
 
+	shared_ptr<UDPContext> context;
+	{
+		lock_guard<mutex> lock(udpContextLock);
+		auto found = udpContext.find(id);
+		if (found != udpContext.end())
+			context = found->second;
+	}
+
 	if (DNSHandler::IsDNS((PSOCKADDR_IN6)target))
 	{
 		if (!filterDNS)
@@ -658,19 +700,12 @@ void udpSend(ENDPOINT_ID id, const unsigned char* target, const char* buffer, in
 		else
 		{
 			UP += length;
-			DNSHandler::CreateHandler(id, (PSOCKADDR_IN6)target, buffer, length, options);
-
-			wcout << "[Redirector][EventHandler][udpSend][" << id << "] H DNS to " << ConvertIP((PSOCKADDR)target) << endl;
+			if (context)
+				context->ObserveDns(*reinterpret_cast<const SOCKADDR_IN6*>(target), buffer, length);
+			DNSHandler::CreateHandler(id, (PSOCKADDR_IN6)target, buffer, length, options,
+				context ? context->Downloads() : nullptr);
 			return;
 		}
-	}
-
-	shared_ptr<UDPContext> context;
-	{
-		lock_guard<mutex> lock(udpContextLock);
-		auto found = udpContext.find(id);
-		if (found != udpContext.end())
-			context = found->second;
 	}
 
 	if (!context)
@@ -724,6 +759,5 @@ void udpClosed(ENDPOINT_ID id, PNF_UDP_CONN_INFO info)
 	if (!context)
 		return;
 
-	printf("[Redirector][EventHandler][udpClosed][%llu]\n", id);
 	context->Stop();
 }

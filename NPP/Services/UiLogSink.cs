@@ -13,6 +13,8 @@ public sealed class UiLogSink : ILogEventSink
     private static readonly Regex ProcessEvent = new(
         @"^\[Redirector\]\[EventHandler\]\[([^\]]+)\]\[(\d+)\](?:\[(\d+)\])?\s*(.*)$",
         RegexOptions.CultureInvariant);
+    private static readonly Regex ProxyResult = new(@"^\[(.*?)\]\[(ok|proxyConnect|handshake|targetConnect)\](?:\[(0x[0-9A-F]{2})\])? (.*)$",
+        RegexOptions.CultureInvariant);
 
     private readonly object _gate = new();
     private readonly Queue<UiLogEntry> _history = new(HistoryLimit);
@@ -24,26 +26,35 @@ public sealed class UiLogSink : ILogEventSink
     {
         logEvent.Properties.TryGetValue("NativeOutput", out var value);
         var nativeOutput = (value as ScalarValue)?.Value as string;
+        var processEvent = nativeOutput?.StartsWith(ProcessEventPrefix, StringComparison.Ordinal) == true;
+        var important = logEvent.Level >= LogEventLevel.Information;
+        if (!processEvent && !important) return;
+
+        var category = logEvent.Properties.TryGetValue("LogCategory", out var topic) && topic is ScalarValue { Value: string name }
+            ? name
+            : nativeOutput is not null ? "分流组件" : "NPP";
         var raw = nativeOutput ?? logEvent.RenderMessage();
-        // The file sink keeps the complete event. Keep large messages cheap to display here.
+        if (logEvent.Exception is { } exception)
+            raw += $" · {exception.GetBaseException().Message}";
+
+        // Bound the memory used by each retained event.
         if (raw.Length > PreviewLength)
             raw = raw[..PreviewLength] + "…";
 
-        var processEvent = raw.StartsWith(ProcessEventPrefix, StringComparison.Ordinal);
-        var nativeIssue = nativeOutput is not null && !processEvent &&
-            (raw.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
-             raw.Contains("timeout", StringComparison.OrdinalIgnoreCase) ||
-             raw.Contains("error", StringComparison.OrdinalIgnoreCase));
-        var (category, message) = processEvent
-            ? DescribeProcessEvent(raw)
-            : (nativeIssue ? "代理异常" : DescribeLevel(logEvent.Level), raw);
-        var entry = new UiLogEntry(logEvent.Timestamp.ToString("HH:mm:ss"), category, message, raw);
+        var message = raw;
+        if (processEvent)
+        {
+            if (DescribeProcessEvent(raw) is not { } description) return;
+            (category, message) = description;
+        }
+        var entry = new UiLogEntry(logEvent.Timestamp.ToString("HH:mm:ss"), DescribeLevel(logEvent.Level), category,
+            message, raw, logEvent.Level >= LogEventLevel.Warning);
 
         lock (_gate)
         {
             Append(_history, entry);
             _historyVersion++;
-            if (logEvent.Level >= LogEventLevel.Information || nativeIssue)
+            if (important)
             {
                 Append(_summary, entry);
                 _summaryVersion++;
@@ -51,17 +62,18 @@ public sealed class UiLogSink : ILogEventSink
         }
     }
 
-    internal LogSnapshot? ReadSnapshot(bool includeProcessEvents, long previousVersion, string query)
+    internal LogSnapshot? ReadSnapshot(bool includeProcessEvents, bool issuesOnly, long previousVersion, string query)
     {
         long version;
         UiLogEntry[] entries;
         lock (_gate)
         {
-            version = includeProcessEvents ? _historyVersion : _summaryVersion;
+            var useHistory = includeProcessEvents && !issuesOnly;
+            version = useHistory ? _historyVersion : _summaryVersion;
             if (version == previousVersion)
                 return null;
 
-            var buffer = includeProcessEvents ? _history : _summary;
+            var buffer = useHistory ? _history : _summary;
             entries = buffer.ToArray();
         }
 
@@ -70,9 +82,11 @@ public sealed class UiLogSink : ILogEventSink
         for (var index = entries.Length - 1; index >= 0 && visible.Count < DisplayLimit; index--)
         {
             var entry = entries[index];
+            if (issuesOnly && !entry.IsIssue) continue;
             if (query.Length == 0 ||
                 entry.RawMessage.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 entry.Category.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                entry.Level.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 entry.Message.Contains(query, StringComparison.OrdinalIgnoreCase))
                 visible.Add(entry);
         }
@@ -86,44 +100,84 @@ public sealed class UiLogSink : ILogEventSink
         buffer.Enqueue(entry);
     }
 
-    private static (string Category, string Message) DescribeProcessEvent(string raw)
+    private static (string Category, string Message)? DescribeProcessEvent(string raw)
     {
         var match = ProcessEvent.Match(raw);
         if (!match.Success)
             return ("进程事件", raw);
 
-        var category = match.Groups[1].Value switch
-        {
-            "tcpConnectRequest" => "TCP 请求",
-            "tcpConnected" => "TCP 连接",
-            "udpCreated" => "UDP 打开",
-            "udpClosed" => "UDP 关闭",
-            _ => "进程事件"
-        };
+        var kind = match.Groups[1].Value;
         var detail = match.Groups[4].Value;
-        if (detail.StartsWith("[!checkHandleName]", StringComparison.Ordinal))
-        {
-            category = "未命中分流";
-            detail = detail["[!checkHandleName]".Length..].TrimStart();
-        }
-        else if (detail.StartsWith("[checkBypassName]", StringComparison.Ordinal))
-        {
-            category = "绕过分流";
-            detail = detail["[checkBypassName]".Length..].TrimStart();
-        }
-
-        // Keep the executable name visible in the table and the full path in RawMessage.
-        var driveSeparator = detail.IndexOf(":\\", StringComparison.Ordinal);
-        if (driveSeparator > 0 && char.IsAsciiLetter(detail[driveSeparator - 1]) &&
-            detail.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            detail = detail[..(driveSeparator - 1)] + detail[(detail.LastIndexOf('\\') + 1)..];
-
-        var connectionId = match.Groups[2].Value;
-        if (!match.Groups[3].Success)
-            return (category, $"连接 #{connectionId} {detail}".TrimEnd());
-
         var processId = match.Groups[3].Value;
-        return (category, $"PID {processId} · 连接 #{connectionId} {detail}".TrimEnd());
+        var connectionId = match.Groups[2].Value;
+        var context = $"PID {processId} · 连接 #{connectionId}";
+
+        if (kind is "tcpProxyConnected" or "tcpProxyFailed")
+        {
+            var result = ProxyResult.Match(detail);
+            if (!result.Success) return ("TCP 代理连接", raw);
+            var reason = result.Groups[2].Value switch
+            {
+                "proxyConnect" => "无法连接 SOCKS5 代理",
+                "handshake" => "SOCKS5 握手失败",
+                "targetConnect" => "SOCKS5 CONNECT 未能建立目标连接",
+                _ => "SOCKS5 CONNECT 成功"
+            };
+            if (result.Groups[3].Success)
+                reason = DescribeProxyRejection(result.Groups[3].Value);
+            var category = kind == "tcpProxyConnected" ? "TCP 代理已连接" : "TCP 代理失败";
+            return (category, $"{ShortProcessName(result.Groups[4].Value)} → {result.Groups[1].Value} · {reason} · {context}");
+        }
+
+        // Driver notifications for local sockets and closed endpoints add no routing decision.
+        if (kind is not ("tcpConnectRequest" or "udpCreated")) return null;
+
+        const string targetTag = "[target ";
+        if (detail.StartsWith(targetTag, StringComparison.Ordinal))
+        {
+            var targetEnd = detail.IndexOf("] ", StringComparison.Ordinal);
+            if (targetEnd >= 0)
+                return ("TCP 命中规则", $"{ShortProcessName(detail[(targetEnd + 2)..])} → {detail[targetTag.Length..targetEnd]} · {context}");
+        }
+
+        if (detail.StartsWith('[') && detail.IndexOf(']') is var tagEnd && tagEnd >= 0)
+        {
+            var decision = detail[1..tagEnd] switch
+            {
+                "!checkHandleName" => "未命中规则",
+                "checkBypassName" => "绕过分流",
+                "!filterTCP" => "TCP 分流关闭",
+                "!filterUDP" => "UDP 分流关闭",
+                "!IPv4 && !IPv6" => "地址类型不支持",
+                _ => "分流事件"
+            };
+            var process = detail[(tagEnd + 1)..].TrimStart();
+            if (process.StartsWith("[sample ", StringComparison.Ordinal) && process.IndexOf(']') is var sampleEnd && sampleEnd >= 0)
+                process = process[(sampleEnd + 1)..].TrimStart();
+            return (decision, $"{ShortProcessName(process)} · {context}");
+        }
+
+        return kind == "udpCreated"
+            ? ("UDP 命中规则", $"{ShortProcessName(detail)} · {context}")
+            : ("TCP 命中规则", $"{detail} · {context}");
+    }
+
+    private static string ShortProcessName(string path) => string.IsNullOrWhiteSpace(path) ? "未知进程" : Path.GetFileName(path.Trim());
+
+    private static string DescribeProxyRejection(string reply)
+    {
+        var reason = reply switch
+        {
+            "0x02" => "代理规则禁止连接",
+            "0x03" => "目标网络不可达",
+            "0x04" => "目标主机不可达",
+            "0x05" => "目标端口拒绝连接",
+            "0x06" => "连接超时",
+            "0x07" => "代理不支持该命令",
+            "0x08" => "代理不支持此地址类型",
+            _ => "代理报告连接失败"
+        };
+        return $"{reason}（SOCKS5 {reply}）";
     }
 
     private static string DescribeLevel(LogEventLevel level) => level switch
@@ -135,6 +189,6 @@ public sealed class UiLogSink : ILogEventSink
     };
 }
 
-public sealed record UiLogEntry(string Time, string Category, string Message, string RawMessage);
+public sealed record UiLogEntry(string Time, string Level, string Category, string Message, string RawMessage, bool IsIssue);
 
 internal sealed record LogSnapshot(long Version, IReadOnlyList<UiLogEntry> Entries);

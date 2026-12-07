@@ -10,6 +10,7 @@ public sealed class NativeProcessRedirector : IRoutingBackend
     private readonly IRedirectorApi _api;
     private readonly Func<CancellationToken, Task> _prepare;
     private readonly Func<string, CancellationToken, Task<IPAddress>> _resolve;
+    private string[] _rulePaths = [];
     public bool IsActive { get; private set; }
 
     public NativeProcessRedirector(string applicationDirectory, params string[] bypassDirectories)
@@ -48,13 +49,15 @@ public sealed class NativeProcessRedirector : IRoutingBackend
         Set(RedirectorOption.Username, string.Empty);
         Set(RedirectorOption.Password, string.Empty);
         Set(RedirectorOption.ClearRules, string.Empty);
-        foreach (var path in request.ExecutablePaths) Set(RedirectorOption.AddProcessRule, ProcessPathRules.ForExecutable(path));
+        var rulePaths = request.ExecutablePaths.ToArray();
+        foreach (var path in rulePaths) Set(RedirectorOption.AddProcessRule, ProcessPathRules.ForExecutable(path));
         foreach (var directory in _bypassDirectories.Distinct(StringComparer.OrdinalIgnoreCase))
             Set(RedirectorOption.AddBypassRule, ProcessPathRules.ForDirectory(directory));
         cancellationToken.ThrowIfCancellationRequested();
         // aio_init cleans its own native resources when it returns false.
         if (!await Task.Run(_api.Initialize, cancellationToken))
             throw new InvalidOperationException("进程重定向器启动失败，请检查驱动和代理配置。");
+        _rulePaths = rulePaths;
         IsActive = true;
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -64,9 +67,24 @@ public sealed class NativeProcessRedirector : IRoutingBackend
         if (!IsActive) return;
         await Task.Run(_api.Shutdown);
         IsActive = false;
+        _rulePaths = [];
     }
 
     public TrafficSnapshot ReadTraffic() => IsActive ? _api.ReadTraffic() : default;
+
+    public IReadOnlyList<RuleDownload> ReadRuleDownloads()
+    {
+        var paths = _rulePaths;
+        if (!IsActive || paths.Length == 0) return [];
+
+        var totals = new ulong[paths.Length];
+        if (!_api.TryReadRuleDownloads(totals)) return [];
+
+        var snapshot = new RuleDownload[paths.Length];
+        for (var index = 0; index < paths.Length; index++)
+            snapshot[index] = new RuleDownload(paths[index], totals[index]);
+        return snapshot;
+    }
     private void Set(RedirectorOption option, bool value) => Set(option, value ? "true" : "false");
     private void Set(RedirectorOption option, string value)
     {

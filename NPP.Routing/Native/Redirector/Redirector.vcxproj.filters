@@ -32,6 +32,9 @@
     <ClCompile Include="TCPHandler.cpp">
       <Filter>Source</Filter>
     </ClCompile>
+    <ClCompile Include="TrafficObservation.cpp">
+      <Filter>Source</Filter>
+    </ClCompile>
     <ClCompile Include="DNSHandler.cpp">
       <Filter>Source</Filter>
     </ClCompile>
@@ -53,6 +56,9 @@
       <Filter>Header</Filter>
     </ClInclude>
     <ClInclude Include="TCPHandler.h">
+      <Filter>Header</Filter>
+    </ClInclude>
+    <ClInclude Include="TrafficObservation.h">
       <Filter>Header</Filter>
     </ClInclude>
     <ClInclude Include="DNSHandler.h">

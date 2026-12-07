@@ -37,3 +37,4 @@ public sealed record RoutingOptions
 
 public enum RoutingState { Stopped, Starting, Running, Stopping }
 public readonly record struct TrafficSnapshot(ulong UploadedBytes, ulong DownloadedBytes);
+public readonly record struct RuleDownload(string ExecutablePath, ulong Bytes);

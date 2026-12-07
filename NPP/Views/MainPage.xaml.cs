@@ -231,7 +231,7 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
     private void CheckConnectivity_Click(object sender, RoutedEventArgs e)
     {
         if (Connectivity.Home.CanCheck)
-            _ = Connectivity.CheckHomeAsync(ViewModel.ProxyHost, ViewModel.ProxyPort);
+            _ = Connectivity.CheckHomeAsync(ViewModel.ProxyHost, ViewModel.ProxyPort, userInitiated: true);
     }
 
     private async void AdvancedProxyDialog_PrimaryButtonClick(

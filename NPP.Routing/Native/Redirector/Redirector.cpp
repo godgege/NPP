@@ -404,4 +404,9 @@ extern "C" {
 	{
 		return DL;
 	}
+
+	__declspec(dllexport) size_t __cdecl aio_getRuleDownloads(ULONG64* values, size_t capacity)
+	{
+		return eh_read_downloads(values, capacity);
+	}
 }

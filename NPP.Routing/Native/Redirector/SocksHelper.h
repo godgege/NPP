@@ -17,7 +17,13 @@ namespace SocksHelper
 		TCP(const TCP&) = delete;
 		TCP& operator=(const TCP&) = delete;
 
-		bool Connect(PSOCKADDR_IN6 target);
+		struct ConnectFailure
+		{
+			const char* stage = "proxyConnect";
+			int reply = -1;
+		};
+
+		bool Connect(PSOCKADDR_IN6 target, ConnectFailure& failure);
 		void CancelConnect();
 		void RequestStop();
 		void Stop();

@@ -37,9 +37,12 @@ public partial class App : Application
     {
         try
         {
-            await Task.Run(() => Configuration.ApplicationData.Prepare(State.ApplicationDirectory,
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
-            InitializeLogging();
+            await Task.Run(() =>
+            {
+                InitializeLogging();
+                Configuration.ApplicationData.Prepare(State.ApplicationDirectory,
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            });
             await Services.GetRequiredService<SettingsStore>().LoadAsync();
             if (!State.Settings.Language.Equals("System", StringComparison.OrdinalIgnoreCase))
                 Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = State.Settings.Language;
@@ -48,12 +51,8 @@ public partial class App : Application
         }
         catch (Exception exception)
         {
-            if (UiLogSink is null)
-            {
-                try { InitializeLogging(); }
-                catch { /* The original failure is retained when the data directory cannot be written. */ }
-            }
-            Log.Fatal(exception, "NPP startup initialization failed");
+            Log.Fatal(exception, "NPP 启动初始化失败");
+            Log.CloseAndFlush();
             Environment.Exit(-1);
             return;
         }
@@ -87,6 +86,7 @@ public partial class App : Application
     {
         var services = new ServiceCollection();
         services.AddSingleton(State);
+        services.AddSingleton(new SessionLogFiles(State.DataDirectory));
         services.AddSingleton<SettingsStore>();
         services.AddSingleton<IRoutingBackend>(_ => new NativeProcessRedirector(State.ApplicationDirectory,
             Path.Combine(State.DataDirectory, "clients")));
@@ -104,20 +104,27 @@ public partial class App : Application
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<IAppDiscoveryService, AppDiscoveryService>();
         services.AddTransient<SettingsViewModel>();
-        services.AddTransient<LogViewModel>();
+        services.AddTransient(provider => new LogViewModel(provider.GetRequiredService<SessionLogFiles>()));
         services.AddSingleton<INavigationService, NavigationService>();
         return services.BuildServiceProvider();
     }
 
     private static void InitializeLogging()
     {
-        var logPath = Path.Combine(State.DataDirectory, ApplicationState.LogFile);
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
         UiLogSink = new UiLogSink();
-        Log.Logger = new LoggerConfiguration().MinimumLevel.Debug()
-            .WriteTo.Async(writer => writer.File(logPath, outputTemplate: ApplicationState.LogTemplate,
-                rollingInterval: RollingInterval.Day))
-            .WriteTo.Sink(UiLogSink).CreateLogger();
+        var configuration = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(UiLogSink);
+        var files = Services.GetRequiredService<SessionLogFiles>();
+        Exception? fileError = null;
+        try { files.AddFileSink(configuration); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            fileError = exception;
+        }
+        Log.Logger = configuration.CreateLogger();
+        if (fileError is not null)
+            Log.Warning(fileError, "无法在 {Path} 保存本地日志", files.DirectoryPath);
+        files.DeletePreviousLogs();
+        Log.Information("NPP 正在启动");
         StdoutRedirector.StartRedirecting();
     }
 }

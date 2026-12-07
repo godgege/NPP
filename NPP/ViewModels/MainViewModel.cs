@@ -186,6 +186,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _settingsStore = settingsStore;
         _appDiscovery = appDiscovery;
         _routingManager.PropertyChanged += RoutingManager_PropertyChanged;
+        _routingManager.RuleDownloadRatesUpdated += UpdateRuleDownloadRates;
         InitializeApplicationLaunchMonitor();
     }
 
@@ -456,6 +457,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _routingManager.PropertyChanged -= RoutingManager_PropertyChanged;
+        _routingManager.RuleDownloadRatesUpdated -= UpdateRuleDownloadRates;
         RequestCancellation(_applicationScanCts);
         RequestCancellation(_applicationPreviewCancellation);
         _applicationPreviewCancellation.Dispose();
@@ -699,7 +701,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (e.PropertyName == nameof(RoutingManager.CurrentState))
         {
             if (CurrentState != RoutingState.Running)
+            {
                 StopApplicationLaunchSession();
+                foreach (var row in _applicationRows.Values) row.ResetInboundTraffic();
+            }
             OnPropertyChanged(nameof(CurrentState));
             OnPropertyChanged(nameof(IsRoutingRunning));
             OnPropertyChanged(nameof(RoutingButtonText));
@@ -723,6 +728,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(RoutingManager.CurrentProcessNames))
         {
             OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    private void UpdateRuleDownloadRates(IReadOnlyDictionary<string, double> rates)
+    {
+        foreach (var row in _applicationRows.Values)
+        {
+            if (row.RuleGroup is not { } group) continue;
+            var total = group.Processes.Where(process => process.IsSelected)
+                .Select(process => process.FullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Sum(path => rates.GetValueOrDefault(path));
+            row.SampleInboundTraffic(total);
         }
     }
 

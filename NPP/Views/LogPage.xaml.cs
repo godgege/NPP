@@ -74,7 +74,8 @@ public sealed partial class LogPage : Page
             return;
 
         var query = LogQueryBox.Text.Trim();
-        var snapshot = ViewModel.ReadSnapshot(ProcessEventsToggle.IsOn, resetView ? -1 : _version, query);
+        var issuesOnly = LevelFilter.SelectedIndex == 1;
+        var snapshot = ViewModel.ReadSnapshot(ProcessEventsToggle.IsOn, issuesOnly, resetView ? -1 : _version, query);
         if (snapshot is null)
             return;
 
@@ -85,7 +86,7 @@ public sealed partial class LogPage : Page
 
         var count = snapshot.Entries.Count;
         EmptyLogText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyLogText.Text = query.Length == 0 ? "暂无日志" : "没有匹配的日志";
+        EmptyLogText.Text = query.Length == 0 && !issuesOnly ? "暂无日志" : "没有匹配的日志";
         LogCount.Text = count == UiLogSink.DisplayLimit ? $"最近 {count} 条 · 最新在前" : $"{count} 条 · 最新在前";
     }
 
@@ -99,16 +100,12 @@ public sealed partial class LogPage : Page
             var path = await Task.Run(() =>
             {
                 if (action == "Directory")
-                {
-                    Directory.CreateDirectory(ViewModel.LogDirectory);
-                    return ViewModel.LogDirectory;
-                }
+                    return Directory.Exists(ViewModel.LogDirectory) ? ViewModel.LogDirectory : null;
                 return ViewModel.FindLatestLogFile();
             });
-
             if (path is null)
             {
-                ShowFileStatus("当前还没有日志文件。", InfoBarSeverity.Informational);
+                ShowFileStatus("当前没有可打开的本地日志。", InfoBarSeverity.Informational);
                 return;
             }
 
@@ -130,7 +127,7 @@ public sealed partial class LogPage : Page
         }
         catch (Exception exception)
         {
-            Serilog.Log.Warning(exception, "Log file action {Action} failed", action);
+            Serilog.Log.Warning(exception, "打开或复制日志路径失败（{Action}）", action);
             ShowFileStatus("无法打开或复制日志路径，请检查日志目录。", InfoBarSeverity.Warning);
         }
         finally

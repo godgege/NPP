@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -57,6 +58,8 @@ internal static class Program
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var address = IPAddress.Parse(args[1]);
             var endpoint = new IPEndPoint(address, int.Parse(args[2]));
+            if (args[0] is "http" or "tls")
+                return await ProbeObservationAsync(endpoint, args[0] == "tls", timeout.Token);
             var payload = (args[4] == "half" ? "half|" : "message|") + new string('x', int.Parse(args[3]));
             if (args[0] == "tcp")
             {
@@ -93,6 +96,27 @@ internal static class Program
             var cause = exception.GetBaseException();
             return new(false, "", 0, cause.Message, (cause as SocketException)?.SocketErrorCode.ToString());
         }
+    }
+
+    private static async Task<ProbeResult> ProbeObservationAsync(IPEndPoint endpoint, bool useTls, CancellationToken token)
+    {
+        using var socket = new TcpClient(endpoint.AddressFamily);
+        await socket.ConnectAsync(endpoint.Address, endpoint.Port, token);
+        var transport = socket.GetStream();
+        var host = useTls ? "traffic-tls.example.test" : "traffic-http.example.test";
+        using var tls = useTls ? new SslStream(transport, leaveInnerStreamOpen: true,
+            userCertificateValidationCallback: (_, _, _, _) => true) : null;
+        if (tls is not null)
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = host }, token);
+        Stream stream = tls is null ? transport : tls;
+        await stream.WriteAsync("GET /fixture-private-token HTTP/1.1\r\nHo"u8.ToArray(), token);
+        await Task.Delay(40, token);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"st: {host}\r\nConnection: close\r\n\r\n"), token);
+        using var response = new MemoryStream();
+        await stream.CopyToAsync(response, token);
+        var bytes = response.ToArray();
+        var success = bytes.Length >= SocksFixture.ObservationResponseBytes && bytes.AsSpan().StartsWith("HTTP/1.1 200 OK"u8);
+        return new(success, success ? "PROXIED" : "", bytes.Length);
     }
 
     private static async Task<ProbeResult> RunWorkerAsync(string executable, params string[] args)
@@ -304,10 +328,14 @@ internal static class Program
             Check("starting transparent routing leaves system proxy, DNS settings and routes unchanged", before == await NetworkSnapshotAsync());
             foreach (var protocol in new[] { "tcp", "udp", "dns" })
             {
+                var ingressBefore = backend.ReadRuleDownloads().Single().Bytes;
                 await Expect("selected " + protocol + " uses SOCKS5", protocol == "dns" ? "192.0.2.20" : "PROXIED", Probe(selected, protocol));
+                var ingressAfter = backend.ReadRuleDownloads().Single().Bytes;
+                Check("selected " + protocol + " contributes inbound bytes to its exact rule", ingressAfter > ingressBefore);
                 var count = socks.Observations.Count;
                 await Expect("unselected " + protocol + " remains direct", protocol == "dns" ? "192.0.2.10" : "DIRECT", Probe(unselected, protocol));
                 Check("unselected " + protocol + " produces no SOCKS5 request", socks.Observations.Count == count);
+                Check("unselected " + protocol + " does not contribute to the selected rule", backend.ReadRuleDownloads().Single().Bytes == ingressAfter);
             }
             Check("process-owned DNS is sent to the configured upstream through SOCKS5", socks.Observations.Any(observation => observation.Protocol == "UDP" && observation.Host == "9.9.9.9" && observation.Port == 53));
             await Expect("disabled child matching leaves descendants direct", "DIRECT", Probe(selected, "tcp", generations: 2));
@@ -322,7 +350,9 @@ internal static class Program
             await Expect("stopping removes interception for new TCP connections", "DIRECT", Probe(selected, "tcp"));
 
             await Start(options with { IncludeChildProcesses = true });
+            var descendantBefore = backend.ReadRuleDownloads().Single().Bytes;
             await Expect("enabled child matching covers multiple generations", "PROXIED", Probe(selected, "tcp", generations: 2));
+            Check("a descendant's download is attributed to the matching ancestor rule", backend.ReadRuleDownloads().Single().Bytes > descendantBefore);
             await Expect("enabled child matching also covers descendant UDP", "PROXIED", Probe(selected, "udp", generations: 2));
             await Expect("enabled child matching also covers descendant-owned DNS", "192.0.2.20", Probe(selected, "dns", generations: 2));
             await Stop();

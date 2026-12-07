@@ -4,7 +4,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
+using NPP.Services;
 using Serilog;
+using Serilog.Events;
 
 namespace NPP.Helpers;
 
@@ -56,12 +58,20 @@ public static class StdoutRedirector
                 {
                     using var stream = new FileStream(hRead, FileAccess.Read);
                     using var reader = new StreamReader(stream, Encoding.UTF8);
+                    var trafficLog = new TrafficLog();
                     string? line;
                     while ((line = reader.ReadLine()) != null)
                     {
                         if (!string.IsNullOrWhiteSpace(line))
                         {
-                            Log.Debug("{NativeOutput}", line);
+                            if (trafficLog.TryWrite(line)) continue;
+                            var isFailure = line.StartsWith("[Redirector][EventHandler][tcpProxyFailed]", StringComparison.Ordinal) ||
+                                (line.StartsWith("[Redirector]", StringComparison.Ordinal) &&
+                                 !line.StartsWith("[Redirector][EventHandler]", StringComparison.Ordinal) &&
+                                 (line.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                                  line.Contains("timeout", StringComparison.OrdinalIgnoreCase) ||
+                                  line.Contains("unable to", StringComparison.OrdinalIgnoreCase)));
+                            Log.Write(isFailure ? LogEventLevel.Warning : LogEventLevel.Debug, "{NativeOutput:l}", line);
                         }
                     }
                 }

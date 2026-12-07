@@ -10,6 +10,8 @@
 
 `proxy-only <结果目录>` 仅启动回环地址的 SOCKS5 测试服务，适合界面联调，避免为直连对照服务监听外部网卡。`FinishUiAcceptance.ps1` 在正常退出 NPP 后恢复验收前备份的配置、停止该测试服务，并重新打开指定构建；应用仍运行时会拒绝覆盖设置。
 
+`ExerciseTrafficTelemetry.ps1 -SharedDirectory <共享目录>` 使用目录中 `NPP/` 的自包含应用和 `Fixture/` 的单文件测试程序，在沙盒的独立便携配置中验证 HTTP、TLS、UDP、DNS 流量、磁盘日志、默认日志页、56 高度的应用行和实测入站速率。结果写入共享目录的 `ui/`。
+
 宿主机可用 `wsb.exe list`、`wsb.exe share` 和 `wsb.exe exec` 管理测试，无需重启当前沙盒。建议只读共享本目录，将专用的 `Tests/results/` 子目录作为可写结果共享；发布输出放在本目录下的 `bin/publish/`，不向 `dist/` 添加验证程序。
 
 ```powershell

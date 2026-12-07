@@ -22,28 +22,38 @@
             <Button Content="复制日志路径" Tag="Copy" Click="LogFileAction_Click" />
         </StackPanel>
 
-        <Grid Grid.Row="1" ColumnSpacing="16">
+        <Grid Grid.Row="1" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBox x:Name="LogQueryBox"
                      AutomationProperties.Name="搜索日志"
-                     PlaceholderText="搜索进程名、PID 或错误"
+                     PlaceholderText="搜索域名、应用、PID 或错误"
                      MaxLength="120"
                      VerticalAlignment="Center"
                      TextChanged="Filter_Changed" />
+            <ComboBox x:Name="LevelFilter"
+                      Grid.Column="1"
+                      AutomationProperties.Name="日志级别"
+                      SelectedIndex="0"
+                      VerticalAlignment="Center"
+                      SelectionChanged="Filter_Changed">
+                <ComboBoxItem Content="全部级别" />
+                <ComboBoxItem Content="警告和错误" />
+            </ComboBox>
             <ToggleSwitch x:Name="ProcessEventsToggle"
-                          Grid.Column="1"
-                          AutomationProperties.Name="显示进程明细"
-                          OnContent="进程明细"
-                          OffContent="进程明细"
+                          Grid.Column="2"
+                          AutomationProperties.Name="显示分流规则明细"
+                          OnContent="规则明细"
+                          OffContent="规则明细"
                           MinWidth="0"
                           VerticalAlignment="Center"
                           Toggled="Filter_Changed" />
             <Button x:Name="RefreshButton"
-                    Grid.Column="2"
+                    Grid.Column="3"
                     Content="暂停刷新"
                     VerticalAlignment="Center"
                     Click="RefreshButton_Click" />
@@ -67,12 +77,14 @@
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="76" />
-                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="54" />
+                            <ColumnDefinition Width="116" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="时间" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="1" Text="事件" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="2" Text="详情" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="1" Text="级别" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="2" Text="事件" FontWeight="SemiBold" />
+                        <TextBlock Grid.Column="3" Text="详情" FontWeight="SemiBold" />
                     </Grid>
                 </Border>
                 <ScrollViewer x:Name="LogScrollViewer"
@@ -88,19 +100,22 @@
                                 <Grid Padding="12,6" MinHeight="32" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="76" />
-                                        <ColumnDefinition Width="96" />
+                                        <ColumnDefinition Width="54" />
+                                        <ColumnDefinition Width="116" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="{x:Bind Time}"
                                                FontFamily="Consolas"
                                                FontSize="12"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Grid.Column="1" Text="{x:Bind Category}" FontSize="12" />
-                                    <TextBlock Grid.Column="2"
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Level}" FontSize="13" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind Category}" FontSize="13" />
+                                    <TextBlock Grid.Column="3"
                                                Text="{x:Bind Message}"
-                                               FontSize="12"
+                                               FontSize="13"
                                                TextWrapping="Wrap"
-                                               MaxLines="2"
+                                               MaxLines="3"
+                                               IsTextSelectionEnabled="True"
                                                TextTrimming="CharacterEllipsis"
                                                ToolTipService.ToolTip="{x:Bind RawMessage}" />
                                 </Grid>
@@ -122,10 +137,8 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="{x:Bind ViewModel.LogDirectory}"
+            <TextBlock Text="本地日志保留至下次启动"
                        ToolTipService.ToolTip="{x:Bind ViewModel.LogDirectory}"
-                       TextTrimming="CharacterEllipsis"
-                       IsTextSelectionEnabled="True"
                        FontSize="12"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <TextBlock x:Name="LogCount"

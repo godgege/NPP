@@ -447,9 +447,7 @@
                             </ListView.ItemsPanel>
                             <ListView.ItemTemplate>
                                  <DataTemplate x:DataType="models:ApplicationListItem">
-                                     <Grid ColumnSpacing="4"
-                                           BorderBrush="{ThemeResource AppListDividerBrush}"
-                                           BorderThickness="0,0,0,1">
+                                     <Grid ColumnSpacing="4">
                                          <Grid.RowDefinitions>
                                              <RowDefinition Height="Auto" />
                                              <RowDefinition Height="Auto" />
@@ -487,6 +485,7 @@
                                                          MinWidth="52" Height="28" MinHeight="28"
                                                          Padding="8,0" FontSize="12" CornerRadius="6"
                                                          Style="{StaticResource HomePrimaryActionButtonStyle}"
+                                                         AutomationProperties.AutomationId="ApplicationLaunchAction"
                                                          AutomationProperties.HelpText="启动或重启此应用"
                                                          ToolTipService.ToolTip="{x:Bind LaunchExecutablePath, Mode=OneWay}"
                                                          Tag="{x:Bind}"
@@ -501,6 +500,7 @@
                                                            VerticalContentAlignment="Center"
                                                            FontSize="12"
                                                            Foreground="{ThemeResource AppListTextBrush}"
+                                                           AutomationProperties.AutomationId="ApplicationAutoStart"
                                                            AutomationProperties.HelpText="分流和 SOCKS5 就绪后启动此应用。已在运行时会跳过。"
                                                            ToolTipService.ToolTip="分流和 SOCKS5 就绪后启动此应用。已在运行时会跳过。"
                                                            Tag="{x:Bind}"
@@ -521,13 +521,18 @@
                                                    IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
                                                    Expanding="ApplicationDetails_Expanding">
                                              <Expander.Header>
-                                                 <Grid ColumnSpacing="9" Margin="-12,0,0,0">
+                                                 <Grid Height="{StaticResource ApplicationRowHeight}" ColumnSpacing="9" Margin="-12,0,0,0">
+                                                     <Grid.RowDefinitions>
+                                                         <RowDefinition Height="*" />
+                                                         <RowDefinition Height="13" />
+                                                     </Grid.RowDefinitions>
                                                      <Grid.ColumnDefinitions>
                                                          <ColumnDefinition Width="34" />
                                                          <ColumnDefinition Width="*" />
                                                          <ColumnDefinition Width="Auto" />
+                                                         <ColumnDefinition Width="Auto" />
                                                      </Grid.ColumnDefinitions>
-                                                     <Grid Width="34" Height="34">
+                                                     <Grid Grid.RowSpan="2" Width="34" Height="34">
                                                          <Border CornerRadius="8"
                                                                  Background="{ThemeResource AppListApplicationTileBrush}"
                                                                  Visibility="{x:Bind IconPlaceholderVisibility, Mode=OneWay}">
@@ -557,21 +562,42 @@
                                                                 IsHitTestVisible="False"
                                                                 AutomationProperties.AccessibilityView="Raw" />
                                                      </Grid>
-                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                         <TextBlock Text="{x:Bind Name}"
-                                                                    FontSize="13"
-                                                                    FontWeight="SemiBold"
-                                                                    Foreground="{ThemeResource AppListTextBrush}"
-                                                                    TextTrimming="CharacterEllipsis" />
-                                                         <TextBlock Text="{x:Bind InstallPath}"
-                                                                    Style="{StaticResource AppListCaptionStyle}"
-                                                                    TextTrimming="CharacterEllipsis"
-                                                                    ToolTipService.ToolTip="{x:Bind InstallPath}" />
-                                                     </StackPanel>
-                                                         <!-- Reserve space for the sibling controls beside the native chevron. -->
-                                                         <Border Grid.Column="2"
-                                                                 Width="{StaticResource ApplicationLaunchActionsSpace}"
-                                                                 Visibility="{x:Bind LaunchActionsVisibility, Mode=OneWay}" />
+                                                     <TextBlock Grid.Column="1" Text="{x:Bind Name}"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13" FontWeight="SemiBold"
+                                                                Foreground="{ThemeResource AppListTextBrush}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                     <Grid Grid.Column="2" Grid.RowSpan="2" ColumnSpacing="6" VerticalAlignment="Center"
+                                                           Visibility="{x:Bind InboundTrafficVisibility, Mode=OneWay}"
+                                                           ToolTipService.ToolTip="入站速率 · 最近 60 秒">
+                                                         <Grid.ColumnDefinitions>
+                                                             <ColumnDefinition Width="112" />
+                                                             <ColumnDefinition Width="64" />
+                                                         </Grid.ColumnDefinitions>
+                                                         <Canvas Width="112" Height="24" IsHitTestVisible="False">
+                                                             <Line X1="1" X2="111" Y1="21" Y2="21"
+                                                                   Stroke="{ThemeResource AppListDividerBrush}" StrokeThickness="1" />
+                                                             <Polyline Points="{x:Bind InboundPoints, Mode=OneWay}"
+                                                                       Stroke="{ThemeResource AppListAccentBrush}"
+                                                                       StrokeThickness="1.5" StrokeLineJoin="Round" />
+                                                         </Canvas>
+                                                         <TextBlock Grid.Column="1" Text="{x:Bind InboundRate, Mode=OneWay}"
+                                                                    AutomationProperties.AutomationId="ApplicationInboundRate"
+                                                                    AutomationProperties.HelpText="当前入站速率"
+                                                                    TextAlignment="Right" VerticalAlignment="Center"
+                                                                    Style="{StaticResource AppListCaptionStyle}" />
+                                                     </Grid>
+                                                     <Border Grid.Column="3"
+                                                             Width="{StaticResource ApplicationLaunchActionsSpace}"
+                                                             Visibility="{x:Bind LaunchActionsVisibility, Mode=OneWay}" />
+                                                     <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3"
+                                                                Text="{x:Bind InstallPath}"
+                                                                AutomationProperties.AutomationId="ApplicationInstallPath"
+                                                                Style="{StaticResource AppListCaptionStyle}"
+                                                                FontSize="11" LineHeight="13" LineStackingStrategy="BlockLineHeight"
+                                                                TextWrapping="NoWrap"
+                                                                TextTrimming="CharacterEllipsis"
+                                                                ToolTipService.ToolTip="{x:Bind InstallPath}" />
                                                  </Grid>
                                              </Expander.Header>
                                              <Border x:Name="ApplicationDetails"
@@ -715,6 +741,9 @@
                                                     AutomationProperties.LiveSetting="Polite"
                                                     TextWrapping="Wrap"
                                                     Style="{StaticResource AppListCaptionStyle}" />
+                                         <Border Grid.RowSpan="2" Grid.ColumnSpan="2"
+                                                 Height="1" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                                                 Background="{ThemeResource AppListDividerBrush}" />
                                      </Grid>
                                  </DataTemplate>
                             </ListView.ItemTemplate>
