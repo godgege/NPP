@@ -8,6 +8,7 @@ public sealed class InstalledApp
     public required string InstallPath { get; init; }
     public string? ExePath { get; init; }
     internal ApplicationLaunchTarget? LaunchTarget { get; set; }
+    internal ApplicationIconLocation? IconLocation { get; set; }
     public HashSet<string> IdentityKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool IsSelected { get; set; }
 

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using NPP.Routing;
 using NPP.Services;
 
@@ -29,22 +30,42 @@ public sealed class ApplicationListItem(
     private bool _canRunLaunchAction;
     private ApplicationLaunchPreferences _launchPreferences = new();
     private ApplicationLaunchTarget? _launchTarget;
+    private bool _iconRequested;
+    private ImageSource? _icon;
 
     public string SourceKey { get; } = sourceKey;
     public string Name { get; } = name;
     public string InstallPath { get; } = installPath;
     public ApplicationTargetKind Kind { get; } = kind;
     public string Initial => InstalledApp?.Initial ?? (Name.Length == 0 ? "?" : Name[..1].ToUpperInvariant());
+    public ImageSource? Icon => _icon;
+    public Visibility IconPlaceholderVisibility => Icon is null ? Visibility.Visible : Visibility.Collapsed;
     public bool IsManualEntry => Kind != ApplicationTargetKind.InstalledApplication;
     public Visibility RemoveVisibility => IsManualEntry ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ApplicationIconVisibility => Kind == ApplicationTargetKind.InstalledApplication
+    public Visibility InitialVisibility => Kind == ApplicationTargetKind.InstalledApplication
         ? Visibility.Visible : Visibility.Collapsed;
     public Visibility FolderIconVisibility => Kind == ApplicationTargetKind.Directory
         ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility ExecutableIconVisibility => Kind == ApplicationTargetKind.Executable
+    public Visibility ExecutableIconFallbackVisibility => Kind == ApplicationTargetKind.Executable
         ? Visibility.Visible : Visibility.Collapsed;
     internal InstalledApp? InstalledApp { get; } = installedApp;
     internal IReadOnlyList<string>? FixedExecutables { get; } = fixedExecutables;
+
+    internal async Task LoadIconAsync()
+    {
+        if (_iconRequested || Kind == ApplicationTargetKind.Directory)
+            return;
+
+        _iconRequested = true;
+        var fallbackPath = Kind == ApplicationTargetKind.Executable ? InstallPath : LaunchExecutablePath;
+        var icon = await ApplicationIconLoader.LoadAsync(InstalledApp, fallbackPath);
+        if (icon is null)
+            return;
+
+        _icon = icon;
+        OnPropertyChanged(nameof(Icon));
+        OnPropertyChanged(nameof(IconPlaceholderVisibility));
+    }
 
     public bool IsExpanded
     {

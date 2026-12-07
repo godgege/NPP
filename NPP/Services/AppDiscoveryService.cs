@@ -140,6 +140,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                         Name = displayName,
                         InstallPath = installPath,
                         ExePath = ResolveExePath(displayIcon),
+                        IconLocation = ParseRegistryIconLocation(displayIcon),
                         IdentityKeys = { CreateIdentityKey("registry-key", rootKey.Name, keyPath, subKeyName) }
                     };
                     if (subKey.GetValue("Publisher") is string publisher && !string.IsNullOrWhiteSpace(publisher))
@@ -177,7 +178,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                     stats.Scanned++;
                     try
                     {
-                        var targetPath = ResolveShortcut(lnk);
+                        var targetPath = ResolveShortcut(lnk, out var iconLocation);
                         if (targetPath == null ||
                             !targetPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                             !File.Exists(targetPath))
@@ -199,6 +200,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                             Name = Path.GetFileNameWithoutExtension(lnk),
                             InstallPath = installPath,
                             ExePath = targetPath,
+                            IconLocation = iconLocation,
                             LaunchTarget = new ApplicationLaunchTarget(targetPath, ShortcutPath: lnk),
                             IdentityKeys = { CreateIdentityKey("shortcut", lnk) }
                         }, stats);
@@ -304,6 +306,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
 
         var existing = apps[app.InstallPath];
         existing.IdentityKeys.UnionWith(app.IdentityKeys);
+        existing.IconLocation ??= app.IconLocation;
         if (app.LaunchTarget is { } target &&
             (existing.LaunchTarget is null ||
              (target.AppUserModelId is not null && existing.LaunchTarget.AppUserModelId is null)))
@@ -360,6 +363,24 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
 
         var path = displayIcon.Split(',')[0].Trim('"');
         return File.Exists(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? path : null;
+    }
+
+    private static ApplicationIconLocation? ParseRegistryIconLocation(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var separator = value.LastIndexOf(',');
+        return separator >= 0 && int.TryParse(value.AsSpan(separator + 1), NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out var index)
+            ? CreateIconLocation(value[..separator], index)
+            : CreateIconLocation(value, 0);
+    }
+
+    private static ApplicationIconLocation? CreateIconLocation(string path, int index)
+    {
+        path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+        return Path.IsPathFullyQualified(path) ? new ApplicationIconLocation(path, index) : null;
     }
 
     private static string? ResolvePackageExecutable(string packagePath, string? executable)
@@ -453,8 +474,9 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
         }
     }
 
-    private static string? ResolveShortcut(string lnkPath)
+    private static string? ResolveShortcut(string lnkPath, out ApplicationIconLocation? iconLocation)
     {
+        iconLocation = null;
         try
         {
             var shellLinkType = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"));
@@ -477,6 +499,15 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
             }
 
             var target = new string(sb).TrimEnd('\0');
+            Array.Clear(sb);
+            unsafe
+            {
+                fixed (char* p = sb)
+                {
+                    if (link.GetIconLocation(p, sb.Length, out var index) == 0 && sb[0] != '\0')
+                        iconLocation = CreateIconLocation(new string(sb).TrimEnd('\0'), index);
+                }
+            }
             return string.IsNullOrWhiteSpace(target) ? null : target;
         }
         catch
@@ -516,7 +547,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
         void SetHotkey(ushort wHotkey);
         void GetShowCmd(out int piShowCmd);
         void SetShowCmd(int iShowCmd);
-        void GetIconLocation(char* pszIconPath, int cch, out int piIcon);
+        [PreserveSig] int GetIconLocation(char* pszIconPath, int cch, out int piIcon);
         void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
         void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
         void Resolve(IntPtr hwnd, int fFlags);

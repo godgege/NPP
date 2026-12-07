@@ -101,6 +101,21 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShouldLoadHomeContent)));
     }
 
+    private async void ApplicationList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not ApplicationListItem row || row.Kind == ApplicationTargetKind.Directory)
+            return;
+
+        if (args.Phase == 0)
+        {
+            // Let the virtualized row lay out before requesting its icon.
+            args.RegisterUpdateCallback(ApplicationList_ContainerContentChanging);
+            return;
+        }
+
+        await row.LoadIconAsync();
+    }
+
     private async void AppCheckBox_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not CheckBox { Tag: ApplicationListItem row } checkBox)
@@ -181,7 +196,7 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         if (e.NewSize.Width == e.PreviousSize.Width)
             return;
 
-        bool wrapControls = e.NewSize.Width < 620;
+        bool wrapControls = e.NewSize.Width < 740;
         Grid.SetColumnSpan(ApplicationListHeaderTitle, wrapControls ? 2 : 1);
         Grid.SetRow(ApplicationListHeaderControls, wrapControls ? 1 : 0);
         Grid.SetColumn(ApplicationListHeaderControls, wrapControls ? 0 : 1);
