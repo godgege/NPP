@@ -174,8 +174,9 @@ internal static class InteractionChecks
                   group.Processes.Single().FullPath == originalExe &&
                   savedGroup.SequenceEqual(state.Settings.Routing.ProcessGroups[group.SourceKey]) && backend.StartCount == 1,
                 "refresh preserves edited process groups, persisted rules and the running backend session");
-            Check(viewModel.FilteredApps.All(app => !app.IsEditable),
-                "newly discovered rows also remain read-only during routing");
+            Check(viewModel.FilteredApps.All(app => !app.IsEditable) &&
+                  viewModel.FilteredApps.Single(app => app.InstallPath == newDirectory).CanToggleSelection,
+                "refresh exposes live selection for a new app while leaving its rule details read-only");
 
             var discovered = viewModel.FilteredApps.Single(app => app.InstallPath == newDirectory);
             Check(!discovered.IsExpanded && !discovered.Executables.Any(),
@@ -199,10 +200,9 @@ internal static class InteractionChecks
             await viewModel.AddExeToGroupCommand.ExecuteAsync(group);
             var checkedApp = viewModel.FilteredApps.Single(app => app.InstallPath == originalDirectory);
             await viewModel.SetApplicationSelectedAsync(checkedApp, false);
-            await viewModel.SetApplicationSelectedAsync(discovered, true);
             Check(viewModel.ProcessGroups.Single() == group && checkedApp.IsSelected && !discovered.IsSelected &&
                   !discovered.IsExpanded && discovered.Executables.Select(process => process.FullPath).SequenceEqual([newExe]),
-                "mutation handlers reject programmatic edits during routing");
+                "bulk clearing, rule detail edits and unchecking are rejected during routing");
 
             catalog.Discover = _ => Task.FromResult(new List<InstalledApp>());
             await viewModel.RefreshAppsCommand.ExecuteAsync(null);
@@ -212,9 +212,9 @@ internal static class InteractionChecks
 
             viewModel.SearchText = string.Empty;
             await viewModel.AddApplicationDirectoryAsync(manualDirectory);
-            await viewModel.AddApplicationExecutableAsync(manualExe);
-            Check(viewModel.FilteredApps.Single() == retainedRule && state.Settings.Routing.ManualApplicationTargets.Count == 0,
-                "direct folder and file additions cannot change configuration while routing runs");
+            Check(viewModel.AddApplicationFileCommand.CanExecute(null) &&
+                  viewModel.FilteredApps.Single() == retainedRule && state.Settings.Routing.ManualApplicationTargets.Count == 0,
+                "running routing allows the executable picker and keeps directory additions locked");
 
             var options = viewModel.GetAdvancedProxySettings();
             await viewModel.SaveAdvancedProxySettingsAsync(options with { AutoStart = false });
@@ -358,6 +358,7 @@ internal static class InteractionChecks
             await CheckApplicationListOrderingAsync(root, Check);
             await CheckManualApplicationDirectoryRoutingAsync(root, Check);
             await CheckApplicationLaunchStartsRoutingAsync(root, Check);
+            await CheckLiveApplicationSelectionAsync(root, originalExe, newExe, Check);
 
             pending = new TaskCompletionSource<List<InstalledApp>>(TaskCreationOptions.RunContinuationsAsynchronously);
             catalog.Discover = token => pending.Task.WaitAsync(token);
@@ -380,6 +381,97 @@ internal static class InteractionChecks
         {
             await File.WriteAllLinesAsync(Path.Combine(results, "interaction-checks.log"), log);
         }
+    }
+
+    private static async Task CheckLiveApplicationSelectionAsync(string root, string originalExe, string newExe,
+        Action<bool, string> check)
+    {
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), Path.Combine(root, "live-selection"));
+        var store = new SettingsStore(state);
+        var backend = new FakeBackend();
+        var routing = new RoutingManager(new ProcessRouter(backend), state);
+        var original = new InstalledApp { Name = "Original", InstallPath = Path.GetDirectoryName(originalExe)! };
+        var added = new InstalledApp { Name = "New", InstallPath = Path.GetDirectoryName(newExe)! };
+        var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp> { original }) };
+        using var viewModel = new MainViewModel(state, routing, store, catalog);
+        await viewModel.InitializeAsync();
+        await viewModel.SetApplicationSelectedAsync(viewModel.FilteredApps.Single(), true);
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+        catalog.Discover = _ => Task.FromResult(new List<InstalledApp> { original, added });
+        await viewModel.RefreshAppsCommand.ExecuteAsync(null);
+        var row = viewModel.FilteredApps.Single(item => item.Name == added.Name);
+        var previousSettings = await File.ReadAllTextAsync(store.FileFullName);
+
+        backend.BeforeAdd = _ => throw new IOException("simulated rule update failure");
+        await viewModel.SetApplicationSelectedAsync(row, true);
+        check(!row.IsSelected && row.CanToggleSelection && backend.AddedPaths.Count == 0 && backend.IsActive &&
+              viewModel.ProcessGroups.Count == 1 && await File.ReadAllTextAsync(store.FileFullName) == previousSettings &&
+              viewModel.ApplicationSelectionStatusText.Contains("添加分流规则失败", StringComparison.Ordinal),
+            "when a live addition fails, the app can be retried and saved and active rules are untouched");
+
+        var updating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.BeforeAdd = token =>
+        {
+            updating.SetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        };
+        var selection = viewModel.SetApplicationSelectedAsync(row, true);
+        await updating.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        check(viewModel.CanStartStop && !row.IsSelected && !row.CanToggleSelection,
+            "stopping remains available while a live selection is pending");
+        await viewModel.StartStopCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));
+        await selection.WaitAsync(TimeSpan.FromSeconds(5));
+        check(!backend.IsActive && routing.CurrentState == RoutingState.Stopped &&
+              !viewModel.FilteredApps.Single(item => item.Name == added.Name).IsSelected && backend.AddedPaths.Count == 0,
+            "stop cancels a pending live addition before publication");
+
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+        row = viewModel.FilteredApps.Single(item => item.Name == added.Name);
+        backend.BeforeAdd = null;
+        await viewModel.SetApplicationSelectedAsync(row, true);
+        var reloaded = new ApplicationState(root, state.ExecutablePath, state.DataDirectory);
+        await new SettingsStore(reloaded).LoadAsync();
+        check(row.IsSelected && !row.CanToggleSelection && !row.IsEditable && backend.IsActive &&
+              backend.StartCount == 2 && backend.AddedPaths.SequenceEqual([newExe]) &&
+              viewModel.ProcessGroups.Count == 2 &&
+              reloaded.Settings.Routing.ProcessGroups.TryGetValue(row.SourceKey, out var saved) &&
+              saved.SequenceEqual([newExe]),
+            "successful live selection adds only the new app, saves it and keeps the same backend session running");
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+        check(backend.LastRequest!.ExecutablePaths.Contains(newExe),
+            "the next routing session starts with the newly saved app");
+
+        var thirdDirectory = Directory.CreateDirectory(Path.Combine(root, "Live Third"));
+        var thirdExe = Path.Combine(thirdDirectory.FullName, "third.exe");
+        await File.WriteAllTextAsync(thirdExe, "test executable");
+        await viewModel.AddApplicationExecutableAsync(thirdExe);
+        await viewModel.AddApplicationExecutableAsync(thirdExe);
+        var thirdRow = viewModel.FilteredApps.Single(item => item.InstallPath == thirdExe);
+        await new SettingsStore(reloaded).LoadAsync();
+        check(viewModel.AddApplicationFileCommand.CanExecute(null) && thirdRow.CanToggleSelection && !thirdRow.IsSelected &&
+              backend.AddedPaths.SequenceEqual([newExe]) && reloaded.Settings.Routing.ManualApplicationTargets.ContainsKey(thirdRow.SourceKey) &&
+              !reloaded.Settings.Routing.ProcessGroups.ContainsKey(thirdRow.SourceKey),
+            "adding an executable during routing saves one unchecked entry for subsequent live selection");
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.BeforeAdd = _ =>
+        {
+            publishing.SetResult();
+            return published.Task;
+        };
+        var inFlight = viewModel.SetApplicationSelectedAsync(thirdRow, true);
+        await publishing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var stopping = viewModel.StartStopCommand.ExecuteAsync(null);
+        var stopWaitedForUpdate = !stopping.IsCompleted && !thirdRow.IsSelected;
+        published.SetResult();
+        await Task.WhenAll(inFlight, stopping).WaitAsync(TimeSpan.FromSeconds(5));
+        await new SettingsStore(reloaded).LoadAsync();
+        check(stopWaitedForUpdate && !backend.IsActive && routing.CurrentState == RoutingState.Stopped &&
+              backend.AddedPaths.SequenceEqual([newExe, thirdExe]) &&
+              reloaded.Settings.Routing.ProcessGroups.TryGetValue(thirdRow.SourceKey, out var savedThird) &&
+              savedThird.SequenceEqual([thirdExe]),
+            "stop waits for a rule already being published and preserves the completed selection");
     }
 
     private static async Task CheckManualApplicationDirectoryRoutingAsync(string root, Action<bool, string> check)
@@ -936,6 +1028,8 @@ internal sealed class FakeBackend : IRoutingBackend
     public int StartCount { get; private set; }
     public RoutingRequest? LastRequest { get; private set; }
     public Func<CancellationToken, Task>? BeforeStart { get; init; }
+    public Func<CancellationToken, Task>? BeforeAdd { get; set; }
+    public List<string> AddedPaths { get; } = [];
     public bool FailStop { get; set; }
     public async Task StartAsync(RoutingRequest request, CancellationToken cancellationToken)
     {
@@ -950,6 +1044,12 @@ internal sealed class FakeBackend : IRoutingBackend
         if (FailStop) throw new IOException("simulated stop failure");
         IsActive = false;
         return Task.CompletedTask;
+    }
+    public async Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        if (BeforeAdd is { } beforeAdd)
+            await beforeAdd(cancellationToken);
+        AddedPaths.AddRange(paths);
     }
     public TrafficSnapshot ReadTraffic() => default;
 }

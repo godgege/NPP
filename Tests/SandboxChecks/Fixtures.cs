@@ -49,13 +49,17 @@ internal static class Wire
 
     internal static async Task ServeMessageAsync(Stream stream, string prefix, CancellationToken token)
     {
-        var message = await ReadMessageAsync(stream, token);
-        if (message.StartsWith("half|", StringComparison.Ordinal))
+        string message;
+        do
         {
-            var end = new byte[1];
-            if (await stream.ReadAsync(end, token) != 0) throw new InvalidDataException("Expected FIN.");
-        }
-        await WriteMessageAsync(stream, prefix + "|" + message, token);
+            message = await ReadMessageAsync(stream, token);
+            if (message.StartsWith("half|", StringComparison.Ordinal))
+            {
+                var end = new byte[1];
+                if (await stream.ReadAsync(end, token) != 0) throw new InvalidDataException("Expected FIN.");
+            }
+            await WriteMessageAsync(stream, prefix + "|" + message, token);
+        } while (message.StartsWith("keep|", StringComparison.Ordinal));
     }
 }
 

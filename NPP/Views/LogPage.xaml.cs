@@ -16,6 +16,7 @@ public sealed partial class LogPage : Page
     private bool _active;
     private bool _paused;
     private long _version = -1;
+    private int _displayedCount;
 
     public LogViewModel ViewModel { get; }
 
@@ -55,10 +56,12 @@ public sealed partial class LogPage : Page
     private void RefreshButton_Click(object sender, RoutedEventArgs args)
     {
         _paused = !_paused;
-        RefreshButton.Content = _paused ? "继续刷新" : "暂停刷新";
+        RefreshIcon.Glyph = _paused ? "\uE768" : "\uE769";
+        RefreshLabel.Text = _paused ? "继续刷新" : "暂停刷新";
         if (_paused)
         {
             _refreshTimer.Stop();
+            UpdateLogCount();
         }
         else
         {
@@ -84,17 +87,27 @@ public sealed partial class LogPage : Page
         if (resetView)
             LogScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
 
-        var count = snapshot.Entries.Count;
-        EmptyLogText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _displayedCount = snapshot.Entries.Count;
+        EmptyLogText.Visibility = _displayedCount == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyLogText.Text = query.Length == 0 && !issuesOnly ? "暂无日志" : "没有匹配的日志";
-        LogCount.Text = count == UiLogSink.DisplayLimit ? $"最近 {count} 条 · 最新在前" : $"{count} 条 · 最新在前";
+        UpdateLogCount();
     }
+
+    private void UpdateLogCount()
+    {
+        var count = _displayedCount == UiLogSink.DisplayLimit ? $"最近 {_displayedCount} 条" : $"{_displayedCount} 条";
+        var status = _paused ? "已暂停刷新" : "最新在前";
+        LogCount.Text = $"{count} · {status}";
+    }
+
+    private static Visibility ShowRegularLevel(bool isIssue) => isIssue ? Visibility.Collapsed : Visibility.Visible;
 
     private async void LogFileAction_Click(object sender, RoutedEventArgs args)
     {
-        var button = (Button)sender;
-        var action = button.Tag as string;
-        button.IsEnabled = false;
+        if (sender is not MenuFlyoutItem { Tag: string action })
+            return;
+
+        LogFileMenuButton.IsEnabled = false;
         try
         {
             var path = await Task.Run(() =>
@@ -132,7 +145,7 @@ public sealed partial class LogPage : Page
         }
         finally
         {
-            button.IsEnabled = true;
+            LogFileMenuButton.IsEnabled = true;
         }
     }
 

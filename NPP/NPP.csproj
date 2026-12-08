@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>NPP</AssemblyName>
-    <Version>1.4.0+60</Version>
+    <Version>1.5.0+67</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyTitle>NPP</AssemblyTitle>
     <Product>NPP</Product>

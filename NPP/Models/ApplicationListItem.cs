@@ -28,6 +28,7 @@ public sealed class ApplicationListItem(
     private string _selectionMessage = string.Empty;
     private bool _isExpanded;
     private bool _isEditable;
+    private bool _canSelectWhileRunning;
     private ProcessGroup? _ruleGroup;
     private bool _isApplicationRunning;
     private bool _isLaunchInProgress;
@@ -84,9 +85,24 @@ public sealed class ApplicationListItem(
         internal set
         {
             if (SetProperty(ref _isEditable, value))
+            {
                 OnPropertyChanged(nameof(CanAddExecutable));
+                OnPropertyChanged(nameof(CanToggleSelection));
+            }
         }
     }
+
+    internal bool CanSelectWhileRunning
+    {
+        get => _canSelectWhileRunning;
+        set
+        {
+            if (SetProperty(ref _canSelectWhileRunning, value))
+                OnPropertyChanged(nameof(CanToggleSelection));
+        }
+    }
+
+    public bool CanToggleSelection => IsEditable || (CanSelectWhileRunning && !IsSelected);
 
     public ProcessGroup? RuleGroup
     {
@@ -97,8 +113,8 @@ public sealed class ApplicationListItem(
                 return;
 
             OnPropertyChanged(nameof(IsSelected));
+            OnPropertyChanged(nameof(CanToggleSelection));
             OnPropertyChanged(nameof(InboundTrafficVisibility));
-            OnPropertyChanged(nameof(SelectionHighlightVisibility));
             OnPropertyChanged(nameof(CanAddExecutable));
             OnPropertyChanged(nameof(RuleActionsVisibility));
             OnPropertyChanged(nameof(Executables));
@@ -109,10 +125,9 @@ public sealed class ApplicationListItem(
     }
 
     public bool IsSelected => RuleGroup != null;
-    public Visibility SelectionHighlightVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
     public PointCollection? InboundPoints => _inboundPoints;
     public string InboundRate => _inboundRate;
-    public Visibility InboundTrafficVisibility => IsSelected && _inboundPoints is not null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility InboundTrafficVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
 
     internal void SampleInboundTraffic(double bytesPerSecond)
     {
@@ -121,7 +136,6 @@ public sealed class ApplicationListItem(
             _inboundSamples.Dequeue();
         _inboundSamples.Enqueue(bytesPerSecond);
 
-        var wasVisible = _inboundPoints is not null;
         SetProperty(ref _inboundRate, $"{RoutingManager.FormatBytes((ulong)bytesPerSecond)}/s", nameof(InboundRate));
         var peak = Math.Max(1024, _inboundSamples.Max());
         var points = new PointCollection();
@@ -135,15 +149,13 @@ public sealed class ApplicationListItem(
             points.Add(new Point(1 + index++ * 110d / (InboundSampleLimit - 1), 21 - 18 * sample / peak));
 
         SetProperty(ref _inboundPoints, points, nameof(InboundPoints));
-        if (!wasVisible) OnPropertyChanged(nameof(InboundTrafficVisibility));
     }
 
     internal void ResetInboundTraffic()
     {
         _inboundSamples = null;
         SetProperty(ref _inboundRate, "0 B/s", nameof(InboundRate));
-        if (SetProperty(ref _inboundPoints, null, nameof(InboundPoints)))
-            OnPropertyChanged(nameof(InboundTrafficVisibility));
+        SetProperty(ref _inboundPoints, null, nameof(InboundPoints));
     }
     public bool CanAddExecutable => IsEditable && IsSelected && !IsManualEntry;
     public Visibility RuleActionsVisibility => IsSelected && !IsManualEntry ? Visibility.Visible : Visibility.Collapsed;

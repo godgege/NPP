@@ -21,7 +21,7 @@
                     <SolidColorBrush x:Key="AppListTextBrush" Color="#17253A" />
                     <SolidColorBrush x:Key="AppListMutedBrush" Color="#52647F" />
                     <SolidColorBrush x:Key="AppListAccentBrush" Color="{ThemeResource AppListAccentColor}" />
-                    <SolidColorBrush x:Key="AppListSelectionBrush" Color="#F1EEFF" />
+                    <SolidColorBrush x:Key="AppListChartBackgroundBrush" Color="#F1EEFF" />
                     <SolidColorBrush x:Key="AppListFolderGlyphBrush" Color="#66528B" />
                     <SolidColorBrush x:Key="AppListFolderTileBrush" Color="#EEE9F8" />
                     <SolidColorBrush x:Key="AppListApplicationGlyphBrush" Color="#426481" />
@@ -39,7 +39,7 @@
                     <SolidColorBrush x:Key="AppListTextBrush" Color="#EEF3FB" />
                     <SolidColorBrush x:Key="AppListMutedBrush" Color="#B1BFD2" />
                     <SolidColorBrush x:Key="AppListAccentBrush" Color="{ThemeResource AppListAccentColor}" />
-                    <SolidColorBrush x:Key="AppListSelectionBrush" Color="#302A4C" />
+                    <SolidColorBrush x:Key="AppListChartBackgroundBrush" Color="#302A4C" />
                     <SolidColorBrush x:Key="AppListFolderGlyphBrush" Color="#D0BBEF" />
                     <SolidColorBrush x:Key="AppListFolderTileBrush" Color="#3A3152" />
                     <SolidColorBrush x:Key="AppListApplicationGlyphBrush" Color="#ABD0F1" />
@@ -56,7 +56,7 @@
                     <StaticResource x:Key="AppListTextBrush" ResourceKey="SystemColorWindowTextColorBrush" />
                     <StaticResource x:Key="AppListMutedBrush" ResourceKey="SystemColorWindowTextColorBrush" />
                     <StaticResource x:Key="AppListAccentBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-                    <StaticResource x:Key="AppListSelectionBrush" ResourceKey="SystemColorWindowColorBrush" />
+                    <StaticResource x:Key="AppListChartBackgroundBrush" ResourceKey="SystemColorWindowColorBrush" />
                     <StaticResource x:Key="AppListFolderGlyphBrush" ResourceKey="SystemColorWindowTextColorBrush" />
                     <StaticResource x:Key="AppListFolderTileBrush" ResourceKey="SystemColorWindowColorBrush" />
                     <StaticResource x:Key="AppListApplicationGlyphBrush" ResourceKey="SystemColorWindowTextColorBrush" />
@@ -68,7 +68,7 @@
             <Thickness x:Key="HomeIconFieldPadding">35,8,10,2</Thickness>
             <x:Double x:Key="AppListControlHeight">34</x:Double>
             <x:Double x:Key="ApplicationRowHeight">56</x:Double>
-            <x:Double x:Key="ApplicationLaunchActionsSpace">180</x:Double>
+            <x:Double x:Key="ApplicationRowGroupSpacing">10</x:Double>
 
             <Style x:Key="HomeCaptionStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12" />
@@ -262,6 +262,7 @@
                                 Height="36" MinHeight="36" MinWidth="104" Padding="12,0"
                                 VerticalAlignment="Center"
                                 Loaded="RoutingStartStopButton_Loaded"
+                                AutomationProperties.AutomationId="ToggleRouting"
                                 AutomationProperties.Name="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.RoutingButtonText, Mode=OneWay}"
                                 Command="{x:Bind ViewModel.StartStopCommand}"
@@ -340,13 +341,13 @@
                                 <Border Padding="7,2" CornerRadius="6"
                                         VerticalAlignment="Center"
                                         Background="{ThemeResource AppListFieldBrush}"
-                                        Visibility="{x:Bind ViewModel.RunningRuleLockVisibility, Mode=OneWay}">
+                                        Visibility="{x:Bind ViewModel.RunningApplicationSelectionVisibility, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon Glyph="&#xE72E;"
+                                        <FontIcon Glyph="&#xE710;"
                                                   FontSize="12"
                                                   VerticalAlignment="Center"
                                                   Foreground="{ThemeResource AppListMutedBrush}" />
-                                        <TextBlock Text="运行中 · 规则已锁定"
+                                        <TextBlock Text="运行中 · 可添加分流应用"
                                                    Style="{StaticResource AppListCaptionStyle}" />
                                     </StackPanel>
                                 </Border>
@@ -364,6 +365,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.AutomationId="ApplicationSearch"
                                          AutomationProperties.Name="搜索应用"
                                          PlaceholderText="搜索名称或路径"
                                          Style="{StaticResource HomeFieldStyle}"
@@ -385,10 +387,10 @@
                                           Foreground="{ThemeResource AppListMutedBrush}"
                                           IsHitTestVisible="False" />
                                 <Button Grid.Column="1"
+                                        AutomationProperties.AutomationId="AddApplication"
                                         AutomationProperties.Name="添加应用"
                                         ToolTipService.ToolTip="选择应用的 EXE"
                                         Command="{x:Bind ViewModel.AddApplicationFileCommand}"
-                                        IsEnabled="{x:Bind ViewModel.CanEditConfiguration, Mode=OneWay}"
                                         Style="{StaticResource AppListToolbarButtonStyle}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE710;" FontSize="14" />
@@ -396,6 +398,7 @@
                                     </StackPanel>
                                 </Button>
                                 <Button Grid.Column="2"
+                                        AutomationProperties.AutomationId="RefreshApplications"
                                         AutomationProperties.Name="刷新应用列表"
                                         ToolTipService.ToolTip="重新发现已安装的应用，保留现有分流规则"
                                         Command="{x:Bind ViewModel.RefreshAppsCommand}"
@@ -456,13 +459,6 @@
                                              <ColumnDefinition Width="36" />
                                              <ColumnDefinition Width="*" />
                                          </Grid.ColumnDefinitions>
-                                         <Border Grid.ColumnSpan="2"
-                                                 Height="55"
-                                                 CornerRadius="7"
-                                                 VerticalAlignment="Top"
-                                                 IsHitTestVisible="False"
-                                                 Background="{ThemeResource AppListSelectionBrush}"
-                                                 Visibility="{x:Bind SelectionHighlightVisibility, Mode=OneWay}" />
                                          <CheckBox MinWidth="0"
                                                    MinHeight="{StaticResource ApplicationRowHeight}"
                                                    Padding="0"
@@ -473,40 +469,68 @@
                                                    ToolTipService.ToolTip="代理此应用"
                                                    Tag="{x:Bind}"
                                                    IsChecked="{x:Bind IsSelected, Mode=OneWay}"
-                                                   IsEnabled="{x:Bind IsEditable, Mode=OneWay}"
+                                                   IsEnabled="{x:Bind CanToggleSelection, Mode=OneWay}"
                                                    Click="AppCheckBox_Click" />
                                          <Grid Grid.Column="1" Canvas.ZIndex="1"
                                                Height="{StaticResource ApplicationRowHeight}"
                                                HorizontalAlignment="Right" VerticalAlignment="Top"
-                                               Margin="0,0,56,0"
-                                               Visibility="{x:Bind LaunchActionsVisibility, Mode=OneWay}">
-                                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                                 <Button Content="{x:Bind LaunchButtonText, Mode=OneWay}"
-                                                         MinWidth="52" Height="28" MinHeight="28"
-                                                         Padding="8,0" FontSize="12" CornerRadius="6"
-                                                         Style="{StaticResource HomePrimaryActionButtonStyle}"
-                                                         AutomationProperties.AutomationId="ApplicationLaunchAction"
-                                                         AutomationProperties.HelpText="启动或重启此应用"
-                                                         ToolTipService.ToolTip="{x:Bind LaunchExecutablePath, Mode=OneWay}"
-                                                         Tag="{x:Bind}"
-                                                         IsEnabled="{x:Bind CanLaunch, Mode=OneWay}"
-                                                         Click="LaunchApplication_Click" />
-                                                 <Border Width="1" Height="16" VerticalAlignment="Center"
+                                               Margin="0,0,68,0"
+                                               Visibility="{x:Bind InboundTrafficVisibility, Mode=OneWay}">
+                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                                         Tag="{Binding ElementName=ApplicationRowControlsSpace}"
+                                                         SizeChanged="ApplicationRowControls_SizeChanged">
+                                                 <StackPanel Orientation="Horizontal"
+                                                             Spacing="{StaticResource ApplicationRowGroupSpacing}"
+                                                             VerticalAlignment="Center"
+                                                             ToolTipService.ToolTip="入站速率 · 最近 60 秒">
+                                                     <Border CornerRadius="4"
+                                                             Background="{ThemeResource AppListChartBackgroundBrush}">
+                                                         <Canvas Width="112" Height="24" IsHitTestVisible="False">
+                                                             <Line X1="1" X2="111" Y1="21" Y2="21"
+                                                                   Stroke="{ThemeResource AppListDividerBrush}" StrokeThickness="1" />
+                                                             <Polyline Points="{x:Bind InboundPoints, Mode=OneWay}"
+                                                                       Stroke="{ThemeResource AppListAccentBrush}"
+                                                                       StrokeThickness="1.5" StrokeLineJoin="Round" />
+                                                         </Canvas>
+                                                     </Border>
+                                                     <TextBlock Text="{x:Bind InboundRate, Mode=OneWay}"
+                                                                AutomationProperties.AutomationId="ApplicationInboundRate"
+                                                                AutomationProperties.HelpText="当前入站速率"
+                                                                VerticalAlignment="Center"
+                                                                Style="{StaticResource AppListCaptionStyle}" />
+                                                 </StackPanel>
+                                                 <Border Width="1" Height="16" Margin="14,0"
+                                                         VerticalAlignment="Center" IsHitTestVisible="False"
                                                          Background="{ThemeResource AppListMutedBrush}" Opacity="0.30"
-                                                         IsHitTestVisible="False" />
-                                                 <CheckBox Content="{StaticResource RoutingAutoStartLabel}"
-                                                           MinWidth="0" MinHeight="30"
-                                                           Padding="7,0,0,0"
-                                                           VerticalContentAlignment="Center"
-                                                           FontSize="12"
-                                                           Foreground="{ThemeResource AppListTextBrush}"
-                                                           AutomationProperties.AutomationId="ApplicationAutoStart"
-                                                           AutomationProperties.HelpText="分流和 SOCKS5 就绪后启动此应用。已在运行时会跳过。"
-                                                           ToolTipService.ToolTip="分流和 SOCKS5 就绪后启动此应用。已在运行时会跳过。"
-                                                           Tag="{x:Bind}"
-                                                           IsChecked="{x:Bind AutoStart, Mode=OneWay}"
-                                                           IsEnabled="{x:Bind CanEditAutoStart, Mode=OneWay}"
-                                                           Click="ApplicationAutoStart_Click" />
+                                                         Visibility="{x:Bind LaunchActionsVisibility, Mode=OneWay}" />
+                                                 <StackPanel Orientation="Horizontal"
+                                                             Spacing="{StaticResource ApplicationRowGroupSpacing}"
+                                                             VerticalAlignment="Center"
+                                                             Visibility="{x:Bind LaunchActionsVisibility, Mode=OneWay}">
+                                                     <Button Content="{x:Bind LaunchButtonText, Mode=OneWay}"
+                                                             MinWidth="52" Height="28" MinHeight="28"
+                                                             Padding="8,0" FontSize="12" CornerRadius="6"
+                                                             Style="{StaticResource HomePrimaryActionButtonStyle}"
+                                                             AutomationProperties.AutomationId="ApplicationLaunchAction"
+                                                             AutomationProperties.HelpText="启动或重启此应用"
+                                                             ToolTipService.ToolTip="{x:Bind LaunchExecutablePath, Mode=OneWay}"
+                                                             Tag="{x:Bind}"
+                                                             IsEnabled="{x:Bind CanLaunch, Mode=OneWay}"
+                                                             Click="LaunchApplication_Click" />
+                                                     <CheckBox Content="{StaticResource RoutingAutoStartLabel}"
+                                                               MinWidth="0" MinHeight="30"
+                                                               Padding="7,0,0,0"
+                                                               VerticalContentAlignment="Center"
+                                                               FontSize="12"
+                                                               Foreground="{ThemeResource AppListTextBrush}"
+                                                               AutomationProperties.AutomationId="ApplicationAutoStart"
+                                                               AutomationProperties.HelpText="分流和 SOCKS5 就绪后启动此应用。已在运行时会跳过。"
+                                                               ToolTipService.ToolTip="分流和 SOCKS5 就绪后启动此应用。已在运行时会跳过。"
+                                                               Tag="{x:Bind}"
+                                                               IsChecked="{x:Bind AutoStart, Mode=OneWay}"
+                                                               IsEnabled="{x:Bind CanEditAutoStart, Mode=OneWay}"
+                                                               Click="ApplicationAutoStart_Click" />
+                                                 </StackPanel>
                                              </StackPanel>
                                          </Grid>
                                          <Expander Grid.Column="1"
@@ -522,17 +546,12 @@
                                                    Expanding="ApplicationDetails_Expanding">
                                              <Expander.Header>
                                                  <Grid Height="{StaticResource ApplicationRowHeight}" ColumnSpacing="9" Margin="-12,0,0,0">
-                                                     <Grid.RowDefinitions>
-                                                         <RowDefinition Height="*" />
-                                                         <RowDefinition Height="13" />
-                                                     </Grid.RowDefinitions>
                                                      <Grid.ColumnDefinitions>
                                                          <ColumnDefinition Width="34" />
                                                          <ColumnDefinition Width="*" />
                                                          <ColumnDefinition Width="Auto" />
-                                                         <ColumnDefinition Width="Auto" />
                                                      </Grid.ColumnDefinitions>
-                                                     <Grid Grid.RowSpan="2" Width="34" Height="34">
+                                                     <Grid Width="34" Height="34">
                                                          <Border CornerRadius="8"
                                                                  Background="{ThemeResource AppListApplicationTileBrush}"
                                                                  Visibility="{x:Bind IconPlaceholderVisibility, Mode=OneWay}">
@@ -562,42 +581,23 @@
                                                                 IsHitTestVisible="False"
                                                                 AutomationProperties.AccessibilityView="Raw" />
                                                      </Grid>
-                                                     <TextBlock Grid.Column="1" Text="{x:Bind Name}"
-                                                                VerticalAlignment="Center"
-                                                                FontSize="13" FontWeight="SemiBold"
-                                                                Foreground="{ThemeResource AppListTextBrush}"
-                                                                TextTrimming="CharacterEllipsis" />
-                                                     <Grid Grid.Column="2" Grid.RowSpan="2" ColumnSpacing="6" VerticalAlignment="Center"
-                                                           Visibility="{x:Bind InboundTrafficVisibility, Mode=OneWay}"
-                                                           ToolTipService.ToolTip="入站速率 · 最近 60 秒">
-                                                         <Grid.ColumnDefinitions>
-                                                             <ColumnDefinition Width="112" />
-                                                             <ColumnDefinition Width="64" />
-                                                         </Grid.ColumnDefinitions>
-                                                         <Canvas Width="112" Height="24" IsHitTestVisible="False">
-                                                             <Line X1="1" X2="111" Y1="21" Y2="21"
-                                                                   Stroke="{ThemeResource AppListDividerBrush}" StrokeThickness="1" />
-                                                             <Polyline Points="{x:Bind InboundPoints, Mode=OneWay}"
-                                                                       Stroke="{ThemeResource AppListAccentBrush}"
-                                                                       StrokeThickness="1.5" StrokeLineJoin="Round" />
-                                                         </Canvas>
-                                                         <TextBlock Grid.Column="1" Text="{x:Bind InboundRate, Mode=OneWay}"
-                                                                    AutomationProperties.AutomationId="ApplicationInboundRate"
-                                                                    AutomationProperties.HelpText="当前入站速率"
-                                                                    TextAlignment="Right" VerticalAlignment="Center"
-                                                                    Style="{StaticResource AppListCaptionStyle}" />
-                                                     </Grid>
-                                                     <Border Grid.Column="3"
-                                                             Width="{StaticResource ApplicationLaunchActionsSpace}"
-                                                             Visibility="{x:Bind LaunchActionsVisibility, Mode=OneWay}" />
-                                                     <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3"
-                                                                Text="{x:Bind InstallPath}"
-                                                                AutomationProperties.AutomationId="ApplicationInstallPath"
-                                                                Style="{StaticResource AppListCaptionStyle}"
-                                                                FontSize="11" LineHeight="13" LineStackingStrategy="BlockLineHeight"
-                                                                TextWrapping="NoWrap"
-                                                                TextTrimming="CharacterEllipsis"
-                                                                ToolTipService.ToolTip="{x:Bind InstallPath}" />
+                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                         <TextBlock Text="{x:Bind Name}"
+                                                                    AutomationProperties.AutomationId="ApplicationName"
+                                                                    FontSize="13" FontWeight="SemiBold"
+                                                                    Foreground="{ThemeResource AppListTextBrush}"
+                                                                    TextTrimming="CharacterEllipsis" />
+                                                         <TextBlock Text="{x:Bind InstallPath}"
+                                                                    AutomationProperties.AutomationId="ApplicationInstallPath"
+                                                                    Style="{StaticResource AppListCaptionStyle}"
+                                                                    FontSize="11"
+                                                                    TextWrapping="NoWrap"
+                                                                    TextTrimming="CharacterEllipsis"
+                                                                    ToolTipService.ToolTip="{x:Bind InstallPath}" />
+                                                     </StackPanel>
+                                                     <Border x:Name="ApplicationRowControlsSpace"
+                                                             Grid.Column="2" Margin="12,0,0,0" IsHitTestVisible="False"
+                                                             Visibility="{x:Bind InboundTrafficVisibility, Mode=OneWay}" />
                                                  </Grid>
                                              </Expander.Header>
                                              <Border x:Name="ApplicationDetails"

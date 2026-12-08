@@ -28,7 +28,13 @@ namespace
 		DownloadCounter downloads = make_shared<atomic_ullong>(0);
 	};
 
-	vector<CompiledRule> compiledHandleRules;
+	atomic<shared_ptr<const vector<CompiledRule>>> compiledHandleRules;
+	mutex ruleUpdateLock;
+
+	CompiledRule CompileRule(const wchar_t* pattern)
+	{
+		return { wregex(pattern, regex_constants::ECMAScript | regex_constants::icase) };
+	}
 
 	void LeaveCallback()
 	{
@@ -295,9 +301,9 @@ bool checkBypassName(const wstring& name)
 	return false;
 }
 
-DownloadCounter matchHandleName(const wstring& name)
+DownloadCounter matchHandleName(const vector<CompiledRule>& rules, const wstring& name)
 {
-	for (const auto& rule : compiledHandleRules)
+	for (const auto& rule : rules)
 	{
 		if (regex_search(name, rule.pattern))
 			return rule.downloads;
@@ -309,15 +315,48 @@ DownloadCounter matchHandleName(const wstring& name)
 size_t eh_read_downloads(ULONG64* values, size_t capacity)
 {
 	CallbackGuard guard;
-	if (!guard || values == nullptr || capacity < compiledHandleRules.size()) return 0;
-	for (size_t i = 0; i < compiledHandleRules.size(); ++i)
-		values[i] = compiledHandleRules[i].downloads->load(memory_order_relaxed);
-	return compiledHandleRules.size();
+	if (!guard || values == nullptr) return 0;
+	const auto rules = compiledHandleRules.load();
+	if (!rules || capacity < rules->size()) return 0;
+	for (size_t i = 0; i < rules->size(); ++i)
+		values[i] = (*rules)[i].downloads->load(memory_order_relaxed);
+	return rules->size();
+}
+
+bool eh_append_rules(const wchar_t* const* patterns, size_t count)
+{
+	CallbackGuard guard;
+	if (!guard || patterns == nullptr || count == 0) return false;
+	try
+	{
+		lock_guard<mutex> lock(ruleUpdateLock);
+		const auto current = compiledHandleRules.load();
+		if (!current || count > current->max_size() - current->size()) return false;
+
+		auto updated = make_shared<vector<CompiledRule>>();
+		updated->reserve(current->size() + count);
+		updated->insert(updated->end(), current->begin(), current->end());
+		for (size_t i = 0; i < count; ++i)
+		{
+			if (patterns[i] == nullptr || patterns[i][0] == L'\0') return false;
+			updated->push_back(CompileRule(patterns[i]));
+		}
+
+		// Existing rules keep their counters, including those held by open connections.
+		compiledHandleRules.store(move(updated));
+		return true;
+	}
+	catch (const exception&)
+	{
+		return false;
+	}
 }
 
 DownloadCounter findHandleRule(DWORD id, const wstring& name)
 {
-	if (auto rule = matchHandleName(name))
+	const auto rules = compiledHandleRules.load();
+	if (!rules) return {};
+	if (auto rule = matchHandleName(*rules, name))
 		return rule;
 
 	if (!filterParent)
@@ -367,7 +406,7 @@ DownloadCounter findHandleRule(DWORD id, const wstring& name)
 			CompareFileTime(&parentCreationTime, &currentCreationTime) > 0)
 			break;
 
-		if (auto rule = matchHandleName(parentName))
+		if (auto rule = matchHandleName(*rules, parentName))
 			return rule;
 
 		currentId = parentId;
@@ -383,29 +422,29 @@ bool eh_init()
 	CurrentID = GetCurrentProcessId();
 	UNMATCHED_TCP = 0;
 	UNMATCHED_UDP = 0;
-	compiledHandleRules.clear();
 	try
 	{
-		compiledHandleRules.reserve(handleList.size());
+		auto rules = make_shared<vector<CompiledRule>>();
+		rules->reserve(handleList.size());
 		for (const auto& rule : handleList)
-			compiledHandleRules.push_back({ wregex(rule, regex_constants::ECMAScript | regex_constants::icase) });
+			rules->push_back(CompileRule(rule.c_str()));
+		compiledHandleRules.store(move(rules));
 	}
-	catch (const regex_error&)
+	catch (const exception&)
 	{
-		compiledHandleRules.clear();
 		return false;
 	}
 
 	if (!DNSHandler::INIT())
 	{
-		compiledHandleRules.clear();
+		compiledHandleRules.store(nullptr);
 		return false;
 	}
 
 	if (!TCPHandler::INIT())
 	{
 		DNSHandler::FREE();
-		compiledHandleRules.clear();
+		compiledHandleRules.store(nullptr);
 		return false;
 	}
 
@@ -441,7 +480,7 @@ void eh_free()
 
 	DNSHandler::FREE();
 	TCPHandler::FREE();
-	compiledHandleRules.clear();
+	compiledHandleRules.store(nullptr);
 
 	UP = 0;
 	DL = 0;

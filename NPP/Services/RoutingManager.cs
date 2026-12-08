@@ -116,6 +116,28 @@ public partial class RoutingManager : ObservableObject
         }
     }
 
+    public async Task AddApplicationRulesAsync(IReadOnlyList<ProcessEntry> processes, CancellationToken cancellationToken)
+    {
+        await _operationLock.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (CurrentState != RoutingState.Running)
+                throw new InvalidOperationException("分流已停止。");
+
+            var paths = processes.Where(process => process.IsSelected).Select(process => process.FullPath).ToArray();
+            if (paths.Length == 0 || paths.Any(path => !File.Exists(path)))
+                throw new InvalidOperationException("应用的可执行文件已移动或无法访问，请刷新后重试。");
+            var processNames = _currentProcessNames.Concat(paths.Select(path => Path.GetFileName(path)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+            await _router.AddExecutablePathsAsync(paths, cancellationToken);
+            _currentProcessNames = processNames;
+            OnPropertyChanged(nameof(CurrentProcessNames));
+        }
+        finally { _operationLock.Release(); }
+    }
+
     public Task<bool> StopAsync()
     {
         return StopCoreAsync(throwOnFailure: false);

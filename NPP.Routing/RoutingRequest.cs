@@ -11,12 +11,7 @@ public sealed record RoutingRequest(ProxyEndpoint Proxy, IReadOnlyList<string> E
     {
         if (!ProxyEndpoint.TryCreate(Proxy.Host, Proxy.Port.ToString(), out var endpoint) || endpoint is null)
             throw new ArgumentException("请输入有效的 SOCKS5 地址和端口。");
-        var paths = ExecutablePaths.Select(path =>
-        {
-            if (!Path.IsPathFullyQualified(path) || !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("分流规则必须使用可执行程序的完整路径。");
-            return Path.GetFullPath(path);
-        }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var paths = ProcessPathRules.NormalizeExecutables(ExecutablePaths);
         if (paths.Length == 0) throw new ArgumentException("请至少选择一个可执行程序。");
         if (!DnsEndpoint.TryNormalize(Options.DnsServer, out var dns))
             throw new ArgumentException("DNS 服务器格式无效，请使用 IP:端口。");
@@ -42,6 +37,14 @@ public static class DnsEndpoint
 
 public static class ProcessPathRules
 {
+    internal static string[] NormalizeExecutables(IEnumerable<string> paths) =>
+        paths.Select(path =>
+        {
+            if (!Path.IsPathFullyQualified(path) || !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("分流规则必须使用可执行程序的完整路径。");
+            return Path.GetFullPath(path);
+        }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
     public static string ForExecutable(string path) => "^" + Escape(Path.GetFullPath(path)) + "$";
     public static string ForDirectory(string path) => "^" + Escape(Path.GetFullPath(path).TrimEnd('\\', '/') + Path.DirectorySeparatorChar);
 

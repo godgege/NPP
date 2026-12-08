@@ -121,9 +121,11 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         if (sender is not CheckBox { Tag: ApplicationListItem row } checkBox)
             return;
 
+        var isChecked = checkBox.IsChecked == true;
+        checkBox.IsChecked = row.IsSelected;
         try
         {
-            await ViewModel.SetApplicationSelectedAsync(row, checkBox.IsChecked == true);
+            await ViewModel.SetApplicationSelectedAsync(row, isChecked);
         }
         finally
         {
@@ -189,6 +191,13 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
             row.IsExpanded = true;
             await ViewModel.ShowApplicationDetailsAsync(row);
         }
+    }
+
+    private void ApplicationRowControls_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Reserve the measured width inside the Expander while the controls stay beside its header button.
+        if (sender is FrameworkElement { Tag: FrameworkElement space })
+            space.Width = e.NewSize.Width;
     }
 
     private void ApplicationListHeader_SizeChanged(object sender, SizeChangedEventArgs e)

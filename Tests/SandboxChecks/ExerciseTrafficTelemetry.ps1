@@ -117,8 +117,9 @@ public static class TelemetryWindow {
         $row = $walker.GetParent($row)
     }
     if (-not $row) { throw 'The chart is not inside an application list row.' }
+    $name = Find-Element $row $automationId 'ApplicationName'
     $path = Find-Element $row $automationId 'ApplicationInstallPath'
-    if (-not $path) { throw 'The application path is missing.' }
+    if (-not $name -or -not $path) { throw 'The application name or path is missing.' }
     $launchButton = Find-Element $row $automationId 'ApplicationLaunchAction'
     $autoStart = Find-Element $row $automationId 'ApplicationAutoStart'
     if (-not $launchButton -or -not $autoStart) { throw 'The application launch controls are missing.' }
@@ -126,6 +127,7 @@ public static class TelemetryWindow {
     $rateBounds = $rate.Current.BoundingRectangle
     $launchBounds = $launchButton.Current.BoundingRectangle
     $autoStartBounds = $autoStart.Current.BoundingRectangle
+    $nameBounds = $name.Current.BoundingRectangle
     $pathBounds = $path.Current.BoundingRectangle
     $dipPerPixel = 96 / [TelemetryWindow]::GetDpiForWindow($window)
     $height = $rowBounds.Height * $dipPerPixel
@@ -133,10 +135,16 @@ public static class TelemetryWindow {
     $rowCenter = $rowBounds.Top + $rowBounds.Height / 2
     $checks.RightControlsVerticallyCentered = -not (@($rateBounds, $launchBounds, $autoStartBounds) |
         Where-Object { [Math]::Abs(($_.Top + $_.Height / 2 - $rowCenter) * $dipPerPixel) -ge 1 })
-    $checks.PathBelowRate = $pathBounds.Top -ge $rateBounds.Bottom
-    $checks.PathBelowLaunchControls = $pathBounds.Top -ge $launchBounds.Bottom -and $pathBounds.Top -ge $autoStartBounds.Bottom
-    $checks.PathStaysInsideRow = $pathBounds.Bottom -le $rowBounds.Bottom -and $pathBounds.Right -le $rowBounds.Right -and
-        $pathBounds.Left -lt $rateBounds.Left -and $pathBounds.Right -gt $autoStartBounds.Left
+    $textCenter = ($nameBounds.Top + $pathBounds.Bottom) / 2
+    $checks.NameAndPathVerticallyCentered = [Math]::Abs(($textCenter - $rowCenter) * $dipPerPixel) -lt 1
+    # The 112 DIP chart and 10 DIP gap precede the rate label.
+    $chartLeft = $rateBounds.Left - (112 + 10) / $dipPerPixel
+    $checks.PathStaysInsideTextColumn = $pathBounds.Top -ge $nameBounds.Bottom -and
+        $pathBounds.Bottom -le $rowBounds.Bottom -and $pathBounds.Right -le $chartLeft -and
+        [Math]::Abs(($pathBounds.Left - $nameBounds.Left) * $dipPerPixel) -lt 1
+    $checks.LaunchControlsGap = [Math]::Abs(($autoStartBounds.Left - $launchBounds.Right) * $dipPerPixel - 10) -le 1
+    # A 1 DIP divider with identical 14 DIP margins separates the rate from the launch button.
+    $checks.TrafficAndLaunchGroupGap = [Math]::Abs(($launchBounds.Left - $rateBounds.Right) * $dipPerPixel - 29) -le 1
     $activeRate = $null
     for ($attempt = 0; $attempt -lt 5 -and -not $activeRate; $attempt++) {
         $null = & $selected probe http '203.0.113.55' 18080 64 normal
@@ -149,6 +157,7 @@ public static class TelemetryWindow {
         Rate = $rateBounds.ToString()
         Launch = $launchBounds.ToString()
         AutoStart = $autoStartBounds.ToString()
+        Name = $nameBounds.ToString()
         Path = $pathBounds.ToString()
         ObservedRate = $activeRate
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $results 'row-layout.json') -Encoding UTF8

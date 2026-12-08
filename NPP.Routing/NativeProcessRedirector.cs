@@ -10,6 +10,7 @@ public sealed class NativeProcessRedirector : IRoutingBackend
     private readonly IRedirectorApi _api;
     private readonly Func<CancellationToken, Task> _prepare;
     private readonly Func<string, CancellationToken, Task<IPAddress>> _resolve;
+    private readonly object _ruleLock = new();
     private string[] _rulePaths = [];
     public bool IsActive { get; private set; }
 
@@ -57,33 +58,64 @@ public sealed class NativeProcessRedirector : IRoutingBackend
         // aio_init cleans its own native resources when it returns false.
         if (!await Task.Run(_api.Initialize, cancellationToken))
             throw new InvalidOperationException("进程重定向器启动失败，请检查驱动和代理配置。");
-        _rulePaths = rulePaths;
-        IsActive = true;
+        lock (_ruleLock)
+        {
+            _rulePaths = rulePaths;
+            IsActive = true;
+        }
         cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    public Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        return Task.Run(() =>
+        {
+            lock (_ruleLock)
+            {
+                if (!IsActive) throw new InvalidOperationException("分流已停止。");
+                var additions = paths.Except(_rulePaths, StringComparer.OrdinalIgnoreCase).ToArray();
+                if (additions.Length == 0) return;
+
+                var updated = _rulePaths.Concat(additions).ToArray();
+                var patterns = additions.Select(ProcessPathRules.ForExecutable).ToArray();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_api.AppendRules(patterns))
+                    throw new InvalidOperationException("重定向器未能添加应用规则。");
+                _rulePaths = updated;
+            }
+        }, cancellationToken);
     }
 
     public async Task StopAsync()
     {
         if (!IsActive) return;
         await Task.Run(_api.Shutdown);
-        IsActive = false;
-        _rulePaths = [];
+        lock (_ruleLock)
+        {
+            IsActive = false;
+            _rulePaths = [];
+        }
     }
 
     public TrafficSnapshot ReadTraffic() => IsActive ? _api.ReadTraffic() : default;
 
     public IReadOnlyList<RuleDownload> ReadRuleDownloads()
     {
-        var paths = _rulePaths;
-        if (!IsActive || paths.Length == 0) return [];
+        // An in-flight rule update can skip a sample without blocking the UI thread.
+        if (!Monitor.TryEnter(_ruleLock)) return [];
+        try
+        {
+            if (!IsActive || _rulePaths.Length == 0) return [];
 
-        var totals = new ulong[paths.Length];
-        if (!_api.TryReadRuleDownloads(totals)) return [];
+            var totals = new ulong[_rulePaths.Length];
+            if (!_api.TryReadRuleDownloads(totals)) return [];
 
-        var snapshot = new RuleDownload[paths.Length];
-        for (var index = 0; index < paths.Length; index++)
-            snapshot[index] = new RuleDownload(paths[index], totals[index]);
-        return snapshot;
+            var snapshot = new RuleDownload[_rulePaths.Length];
+            for (var index = 0; index < _rulePaths.Length; index++)
+                snapshot[index] = new RuleDownload(_rulePaths[index], totals[index]);
+            return snapshot;
+        }
+        finally { Monitor.Exit(_ruleLock); }
     }
     private void Set(RedirectorOption option, bool value) => Set(option, value ? "true" : "false");
     private void Set(RedirectorOption option, string value)

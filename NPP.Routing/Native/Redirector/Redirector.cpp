@@ -409,4 +409,9 @@ extern "C" {
 	{
 		return eh_read_downloads(values, capacity);
 	}
+
+	__declspec(dllexport) BOOL __cdecl aio_appendRules(const wchar_t* const* patterns, size_t count)
+	{
+		return eh_append_rules(patterns, count) ? TRUE : FALSE;
+	}
 }

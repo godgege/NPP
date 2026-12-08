@@ -365,8 +365,27 @@ Check(api.Options.First(option => option == RedirectorOption.ClearRules) is Redi
       api.Options.IndexOf(RedirectorOption.ClearRules) < api.Options.IndexOf(RedirectorOption.AddProcessRule),
     "previous native rules are cleared before installing the next process rules");
 Check(native.ReadTraffic() == new TrafficSnapshot(10, 20), "traffic counters are available through the new routing API");
+var activeRouter = new ProcessRouter(native);
+var addition = Path.Combine(root, "运行中 [2].exe");
+await activeRouter.AddExecutablePathsAsync([executable, addition, addition.ToUpperInvariant()]);
+Check(api.AppendedPatterns.Single().SequenceEqual([ProcessPathRules.ForExecutable(addition)]),
+    "hot additions send only newly selected full paths in a single batch");
+await activeRouter.AddExecutablePathsAsync([addition]);
+Check(api.AppendedPatterns.Count == 1, "selecting another group with the same executable is idempotent");
+await Reject<ArgumentException>(() => activeRouter.AddExecutablePathsAsync([addition, "relative.exe"]),
+    "invalid live paths are rejected before touching the active native rules");
+var anotherAddition = Path.Combine(root, "another.exe");
+api.AppendResult = false;
+await Reject<InvalidOperationException>(() => activeRouter.AddExecutablePathsAsync([anotherAddition]),
+    "an unsuccessful native update is reported");
+api.AppendResult = true;
+await activeRouter.AddExecutablePathsAsync([anotherAddition]);
+Check(api.AppendedPatterns.Count == 3 && native.IsActive && api.ShutdownCount == 0,
+    "a failed addition does not stop routing or prevent retrying the same path");
 await native.StopAsync();
 Check(!native.IsActive && api.ShutdownCount == 1, "native shutdown is called once for an active session");
+await Reject<InvalidOperationException>(() => activeRouter.AddExecutablePathsAsync([addition]),
+    "a stopped session rejects live rule updates");
 var failedApi = new FakeApi { InitializeResult = false };
 var failedNative = new NativeProcessRedirector([application], failedApi, _ => Task.CompletedTask,
     (_, _) => Task.FromResult(IPAddress.Loopback));
@@ -426,6 +445,7 @@ sealed class FakeBackend : IRoutingBackend
         IsActive = false;
         return Task.CompletedTask;
     }
+    public Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken token) => throw new NotSupportedException();
     public TrafficSnapshot ReadTraffic() => default;
 }
 
@@ -434,10 +454,17 @@ sealed class FakeApi : IRedirectorApi
     public Dictionary<RedirectorOption, string> Values { get; } = [];
     public List<RedirectorOption> Options { get; } = [];
     public bool InitializeResult { get; set; } = true;
+    public bool AppendResult { get; set; } = true;
+    public List<string[]> AppendedPatterns { get; } = [];
     public Action? OnInitialize { get; set; }
     public int ShutdownCount { get; private set; }
     public bool Set(RedirectorOption option, string value) { Values[option] = value; Options.Add(option); return true; }
     public bool Initialize() { OnInitialize?.Invoke(); return InitializeResult; }
+    public bool AppendRules(string[] patterns)
+    {
+        AppendedPatterns.Add(patterns);
+        return AppendResult;
+    }
     public void Shutdown() => ShutdownCount++;
     public TrafficSnapshot ReadTraffic() => new(10, 20);
 }

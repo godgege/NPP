@@ -15,7 +15,7 @@ namespace NPP.SandboxChecks;
 internal sealed record ProbeResult(bool Success, string Prefix, int Bytes, string? Error = null, string? ErrorKind = null);
 internal sealed record CheckResult(string Name, bool Passed, object? Evidence = null);
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -32,6 +32,8 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(await ProbeAsync(args[1..])));
             return 0;
         }
+        if (args[0] == "live-worker")
+            return await LiveWorkerAsync(args[1..]);
         if (args[0] == "chain")
         {
             var depth = int.Parse(args[1]);
@@ -280,8 +282,9 @@ internal static class Program
         var before = await NetworkSnapshotAsync();
         File.WriteAllText(Path.Combine(results, "network-before.json"), before);
         NativeLibrary.Load(Path.Combine(applicationDirectory, "nfapi.dll"));
+        var redirector = NativeLibrary.Load(Path.Combine(applicationDirectory, "Redirector.bin"));
         NativeLibrary.SetDllImportResolver(typeof(NativeProcessRedirector).Assembly,
-            (name, _, _) => name == "Redirector.bin" ? NativeLibrary.Load(Path.Combine(applicationDirectory, name)) : 0);
+            (name, _, _) => name == "Redirector.bin" ? redirector : 0);
         var workers = Path.Combine(results, "Workers");
         Directory.CreateDirectory(workers);
         foreach (var name in new[] { "SelectedProbe.exe", "MiddleProbe.exe", "ChildProbe.exe", "UnselectedProbe.exe" })
@@ -346,6 +349,8 @@ internal static class Program
             var concurrent = await Task.WhenAll(Enumerable.Range(0, 16).Select(index => Probe(index % 2 == 0 ? selected : unselected, "tcp")));
             Check("concurrent selected and unselected TCP flows remain isolated", concurrent.Select((result, index) => result.Success && result.Prefix == (index % 2 == 0 ? "PROXIED" : "DIRECT")).All(value => value), concurrent);
             Check("the real backend reports forwarded traffic", backend.ReadTraffic().UploadedBytes > 0 && backend.ReadTraffic().DownloadedBytes > 0, backend.ReadTraffic());
+            await CheckLiveRulesAsync(router, redirector, selected, unselected, local, direct, Check);
+            Check("live additions leave system proxy, DNS settings and routes unchanged", before == await NetworkSnapshotAsync());
             await Stop();
             await Expect("stopping removes interception for new TCP connections", "DIRECT", Probe(selected, "tcp"));
 

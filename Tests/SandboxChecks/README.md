@@ -12,6 +12,8 @@
 
 `ExerciseTrafficTelemetry.ps1 -SharedDirectory <共享目录>` 使用目录中 `NPP/` 的自包含应用和 `Fixture/` 的单文件测试程序，在沙盒的独立便携配置中验证 HTTP、TLS、UDP、DNS 流量、磁盘日志、默认日志页、56 高度的应用行和实测入站速率。结果写入共享目录的 `ui/`。
 
+`ExerciseLiveApplicationRules.ps1 -SharedDirectory <共享目录>` 使用同样的目录结构，分流启动后注册一个测试应用，在 NPP 中刷新并勾选，通过真实 SOCKS5 请求验证规则立即生效、保存和再次启动。结果写入共享目录的 `live-ui/`。原生 `audit` 同时覆盖热更新期间的已有连接、新 TCP 和 UDP 流量、部分失败回滚和按规则的流量归属。
+
 宿主机可用 `wsb.exe list`、`wsb.exe share` 和 `wsb.exe exec` 管理测试，无需重启当前沙盒。建议只读共享本目录，将专用的 `Tests/results/` 子目录作为可写结果共享；发布输出放在本目录下的 `bin/publish/`，不向 `dist/` 添加验证程序。
 
 ```powershell

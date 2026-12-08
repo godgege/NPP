@@ -1,5 +1,4 @@
 <Configuration>
-  <Networking>Default</Networking>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>D:\_my\github\NPP\dist</HostFolder>
@@ -8,6 +7,6 @@
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>explorer.exe "C:\Users\WDAGUtilityAccount\Desktop\NPP-dist"</Command>
+    <Command>powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "Set-NetFirewallProfile -Profile Domain,Private,Public -NotifyOnListen False -ErrorAction Stop"</Command>
   </LogonCommand>
 </Configuration>
