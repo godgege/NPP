@@ -286,9 +286,8 @@ internal static class InteractionChecks
             Check(backend.LastRequest?.ExecutablePaths.ToHashSet(StringComparer.OrdinalIgnoreCase)
                       .SetEquals([originalExe, manualExe, folderExe, nestedExe]) == true,
                 "routing receives only the selected exact file, recursive folder, and existing application rules");
-            await viewModel.RemoveApplicationEntryAsync(folderRow);
-            Check(viewModel.FilteredApps.Contains(folderRow) && folderRow.IsSelected,
-                "a manual entry cannot be removed while routing runs");
+            Check(folderRow.CanRemove && !folderRow.IsEditable && !folderRow.CanToggleSelection,
+                "a manual entry can be removed while its rule details and selection remain locked");
             await viewModel.StartStopCommand.ExecuteAsync(null);
 
             viewModel.ClearSelection();
@@ -359,6 +358,7 @@ internal static class InteractionChecks
             await CheckManualApplicationDirectoryRoutingAsync(root, Check);
             await CheckApplicationLaunchStartsRoutingAsync(root, Check);
             await CheckLiveApplicationSelectionAsync(root, originalExe, newExe, Check);
+            await CheckLiveApplicationRemovalAsync(root, originalExe, manualExe, siblingExe, Check);
 
             pending = new TaskCompletionSource<List<InstalledApp>>(TaskCreationOptions.RunContinuationsAsynchronously);
             catalog.Discover = token => pending.Task.WaitAsync(token);
@@ -472,6 +472,59 @@ internal static class InteractionChecks
               reloaded.Settings.Routing.ProcessGroups.TryGetValue(thirdRow.SourceKey, out var savedThird) &&
               savedThird.SequenceEqual([thirdExe]),
             "stop waits for a rule already being published and preserves the completed selection");
+    }
+
+    private static async Task CheckLiveApplicationRemovalAsync(string root, string originalExe, string manualExe,
+        string uncheckedExe, Action<bool, string> check)
+    {
+        var state = new ApplicationState(root, Path.Combine(root, "NPP.exe"), Path.Combine(root, "live-removal"));
+        var store = new SettingsStore(state);
+        var backend = new FakeBackend();
+        var routing = new RoutingManager(new ProcessRouter(backend), state);
+        var original = new InstalledApp { Name = "Original", InstallPath = Path.GetDirectoryName(originalExe)! };
+        var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp> { original }) };
+        using var viewModel = new MainViewModel(state, routing, store, catalog);
+        await viewModel.InitializeAsync();
+        var discovered = viewModel.FilteredApps.Single();
+        await viewModel.SetApplicationSelectedAsync(discovered, true);
+        foreach (var executable in new[] { originalExe, manualExe, uncheckedExe })
+            await viewModel.AddApplicationExecutableAsync(executable);
+
+        var shared = viewModel.FilteredApps.Single(item => item.InstallPath == originalExe);
+        var manual = viewModel.FilteredApps.Single(item => item.InstallPath == manualExe);
+        var uncheckedRow = viewModel.FilteredApps.Single(item => item.InstallPath == uncheckedExe);
+        await viewModel.SetApplicationSelectedAsync(shared, true);
+        await viewModel.SetApplicationSelectedAsync(manual, true);
+        await viewModel.StartStopCommand.ExecuteAsync(null);
+
+        check(manual.CanRemove && shared.CanRemove && uncheckedRow.CanRemove && !discovered.CanRemove,
+            "only manually supplied entries offer removal during routing");
+        await viewModel.RemoveApplicationEntryAsync(uncheckedRow);
+        await viewModel.RemoveApplicationEntryAsync(shared);
+        check(!viewModel.FilteredApps.Contains(uncheckedRow) && !viewModel.FilteredApps.Contains(shared) &&
+              backend.RemovedPaths.Count == 0 && discovered.IsSelected,
+            "removing unchecked or shared entries preserves the rules used by other applications");
+
+        var settingsBeforeFailure = await File.ReadAllTextAsync(store.FileFullName);
+        backend.BeforeRemove = _ => throw new IOException("simulated native removal failure");
+        await viewModel.RemoveApplicationEntryAsync(manual);
+        check(viewModel.FilteredApps.Contains(manual) && manual.IsSelected && manual.CanRemove && backend.IsActive &&
+              viewModel.ApplicationSelectionStatusText.Contains("移除", StringComparison.Ordinal) &&
+              viewModel.ApplicationSelectionStatusText.Contains("失败", StringComparison.Ordinal) &&
+              await File.ReadAllTextAsync(store.FileFullName) == settingsBeforeFailure,
+            "a failed hot removal preserves the selected entry and persisted settings for retry");
+
+        backend.BeforeRemove = null;
+        await viewModel.RemoveApplicationEntryAsync(manual);
+        var reloaded = new ApplicationState(root, state.ExecutablePath, state.DataDirectory);
+        await new SettingsStore(reloaded).LoadAsync();
+        check(viewModel.FilteredApps.Single() == discovered && discovered.IsSelected && backend.IsActive &&
+              backend.StartCount == 1 && backend.RemovedPaths.SequenceEqual([manualExe]) &&
+              !routing.CurrentProcessNames.Contains(Path.GetFileName(manualExe)) &&
+              reloaded.Settings.Routing.ManualApplicationTargets.Count == 0 &&
+              reloaded.Settings.Routing.ProcessGroups.Count == 1,
+            "hot removal withdraws the exclusive executable rule and persists removal without restarting");
+        await viewModel.StartStopCommand.ExecuteAsync(null);
     }
 
     private static async Task CheckManualApplicationDirectoryRoutingAsync(string root, Action<bool, string> check)
@@ -1029,7 +1082,9 @@ internal sealed class FakeBackend : IRoutingBackend
     public RoutingRequest? LastRequest { get; private set; }
     public Func<CancellationToken, Task>? BeforeStart { get; init; }
     public Func<CancellationToken, Task>? BeforeAdd { get; set; }
+    public Func<CancellationToken, Task>? BeforeRemove { get; set; }
     public List<string> AddedPaths { get; } = [];
+    public List<string> RemovedPaths { get; } = [];
     public bool FailStop { get; set; }
     public async Task StartAsync(RoutingRequest request, CancellationToken cancellationToken)
     {
@@ -1050,6 +1105,12 @@ internal sealed class FakeBackend : IRoutingBackend
         if (BeforeAdd is { } beforeAdd)
             await beforeAdd(cancellationToken);
         AddedPaths.AddRange(paths);
+    }
+    public async Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        if (BeforeRemove is { } beforeRemove)
+            await beforeRemove(cancellationToken);
+        RemovedPaths.AddRange(paths);
     }
     public TrafficSnapshot ReadTraffic() => default;
 }

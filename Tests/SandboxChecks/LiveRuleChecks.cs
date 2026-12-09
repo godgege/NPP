@@ -14,6 +14,10 @@ internal static partial class Program
     private delegate bool AppendRules(
         [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] patterns, nuint count);
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool RemoveRules([In] nuint[] indexes, nuint count);
+
     private static async Task CheckLiveRulesAsync(ProcessRouter router, nint redirector, string selected, string unselected,
         IPAddress destination, DirectFixture direct, Action<string, bool, object?> check)
     {
@@ -56,6 +60,33 @@ internal static partial class Program
             totals.Count == 3 && totals[0].ExecutablePath == selected && totals[0].Bytes > oldTotals.Bytes &&
             totals[1].ExecutablePath == added && totals[1].Bytes > 0 &&
             totals[2].ExecutablePath == second && totals[2].Bytes > 0, totals);
+
+        var remove = Marshal.GetDelegateForFunctionPointer<RemoveRules>(NativeLibrary.GetExport(redirector, "aio_removeRules"));
+        var rejectedRemoval = !remove([0, 99], 2);
+        var afterRejection = await ExchangeAsync(selectedProcess, "new");
+        check("a batch with an invalid removal index leaves every rule in force",
+            rejectedRemoval && router.ReadRuleDownloads().Count == 3 && afterRejection == "PROXIED", afterRejection);
+
+        await router.RemoveExecutablePathsAsync([selected, second]);
+        var afterRemoval = await Task.WhenAll(ExchangeAsync(selectedProcess, "after removal"), ExchangeAsync(addedProcess, "new"));
+        var directAfterRemoval = await ExchangeAsync(selectedProcess, "new");
+        var udpAfterRemoval = await RunWorkerAsync(second, "probe", "udp", destination.ToString(), direct.UdpPort.ToString(), "64", "normal");
+        check("hot removal preserves open TCP connections, releases new TCP and UDP, and keeps retained rules active",
+            afterRemoval.SequenceEqual(["PROXIED", "PROXIED"]) && directAfterRemoval == "DIRECT" &&
+            udpAfterRemoval.Success && udpAfterRemoval.Prefix == "DIRECT",
+            new { afterRemoval, directAfterRemoval, udpAfterRemoval });
+        var retainedTotals = router.ReadRuleDownloads();
+        check("removal keeps the surviving executable's downloads and updates the ordered path mapping",
+            retainedTotals.Count == 1 && retainedTotals[0].ExecutablePath == added && totals.Count == 3 &&
+            retainedTotals[0].Bytes >= totals[1].Bytes, retainedTotals);
+
+        await router.RemoveExecutablePathsAsync([added]);
+        var emptyRules = await ExchangeAsync(addedProcess, "new");
+        check("removing all rules keeps the session active with new traffic direct",
+            !router.IsStopped && router.ReadRuleDownloads().Count == 0 && emptyRules == "DIRECT", emptyRules);
+        await router.AddExecutablePathsAsync([selected]);
+        var readded = await ExchangeAsync(selectedProcess, "new");
+        check("rules can be added again in a live session after removing the last rule", readded == "PROXIED", readded);
         await ExchangeAsync(selectedProcess, "quit");
         await ExchangeAsync(addedProcess, "quit");
     }

@@ -382,6 +382,18 @@ api.AppendResult = true;
 await activeRouter.AddExecutablePathsAsync([anotherAddition]);
 Check(api.AppendedPatterns.Count == 3 && native.IsActive && api.ShutdownCount == 0,
     "a failed addition does not stop routing or prevent retrying the same path");
+api.RemoveResult = false;
+await Reject<InvalidOperationException>(() => activeRouter.RemoveExecutablePathsAsync([anotherAddition, executable]),
+    "an unsuccessful batch removal is reported");
+api.RemoveResult = true;
+await activeRouter.RemoveExecutablePathsAsync([anotherAddition, executable]);
+Check(api.RemovedIndexes.Count == 2 && api.RemovedIndexes.All(indexes => indexes.SequenceEqual(new nuint[] { 0, 2 })),
+    "a rejected removal keeps the original index mapping for retry");
+await activeRouter.RemoveExecutablePathsAsync([anotherAddition, addition.ToUpperInvariant()]);
+await activeRouter.RemoveExecutablePathsAsync([addition]);
+Check(api.RemovedIndexes.Count == 3 && api.RemovedIndexes[^1].SequenceEqual(new nuint[] { 0 }) &&
+      native.IsActive && api.ShutdownCount == 0,
+    "only active paths are removed and removing the last rule leaves the session ready for additions");
 await native.StopAsync();
 Check(!native.IsActive && api.ShutdownCount == 1, "native shutdown is called once for an active session");
 await Reject<InvalidOperationException>(() => activeRouter.AddExecutablePathsAsync([addition]),
@@ -446,6 +458,7 @@ sealed class FakeBackend : IRoutingBackend
         return Task.CompletedTask;
     }
     public Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken token) => throw new NotSupportedException();
+    public Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken token) => throw new NotSupportedException();
     public TrafficSnapshot ReadTraffic() => default;
 }
 
@@ -455,7 +468,9 @@ sealed class FakeApi : IRedirectorApi
     public List<RedirectorOption> Options { get; } = [];
     public bool InitializeResult { get; set; } = true;
     public bool AppendResult { get; set; } = true;
+    public bool RemoveResult { get; set; } = true;
     public List<string[]> AppendedPatterns { get; } = [];
+    public List<nuint[]> RemovedIndexes { get; } = [];
     public Action? OnInitialize { get; set; }
     public int ShutdownCount { get; private set; }
     public bool Set(RedirectorOption option, string value) { Values[option] = value; Options.Add(option); return true; }
@@ -464,6 +479,11 @@ sealed class FakeApi : IRedirectorApi
     {
         AppendedPatterns.Add(patterns);
         return AppendResult;
+    }
+    public bool RemoveRules(nuint[] indexes)
+    {
+        RemovedIndexes.Add(indexes);
+        return RemoveResult;
     }
     public void Shutdown() => ShutdownCount++;
     public TrafficSnapshot ReadTraffic() => new(10, 20);

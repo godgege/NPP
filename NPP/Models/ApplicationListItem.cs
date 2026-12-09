@@ -28,7 +28,7 @@ public sealed class ApplicationListItem(
     private string _selectionMessage = string.Empty;
     private bool _isExpanded;
     private bool _isEditable;
-    private bool _canSelectWhileRunning;
+    private bool _canChangeWhileRunning;
     private ProcessGroup? _ruleGroup;
     private bool _isApplicationRunning;
     private bool _isLaunchInProgress;
@@ -88,21 +88,26 @@ public sealed class ApplicationListItem(
             {
                 OnPropertyChanged(nameof(CanAddExecutable));
                 OnPropertyChanged(nameof(CanToggleSelection));
+                OnPropertyChanged(nameof(CanRemove));
             }
         }
     }
 
-    internal bool CanSelectWhileRunning
+    internal bool CanChangeWhileRunning
     {
-        get => _canSelectWhileRunning;
+        get => _canChangeWhileRunning;
         set
         {
-            if (SetProperty(ref _canSelectWhileRunning, value))
+            if (SetProperty(ref _canChangeWhileRunning, value))
+            {
                 OnPropertyChanged(nameof(CanToggleSelection));
+                OnPropertyChanged(nameof(CanRemove));
+            }
         }
     }
 
-    public bool CanToggleSelection => IsEditable || (CanSelectWhileRunning && !IsSelected);
+    public bool CanToggleSelection => IsEditable || (CanChangeWhileRunning && !IsSelected);
+    public bool CanRemove => IsManualEntry && (IsEditable || CanChangeWhileRunning);
 
     public ProcessGroup? RuleGroup
     {

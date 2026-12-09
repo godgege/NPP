@@ -85,8 +85,8 @@ public partial class MainViewModel
     private async Task ChangeApplicationDirectoryRoutingAsync(ApplicationListItem row, string? directory)
     {
         using var cancellation = new CancellationTokenSource();
-        _applicationScanCts = cancellation;
-        IsApplicationScanning = true;
+        _applicationSelectionCts = cancellation;
+        IsUpdatingApplicationSelection = true;
         try
         {
             if (directory is not null && !await Task.Run(() => TryGetSafeDirectoryAttributes(directory, out var attributes) &&
@@ -120,8 +120,8 @@ public partial class MainViewModel
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {
-            _applicationScanCts = null;
-            IsApplicationScanning = false;
+            _applicationSelectionCts = null;
+            IsUpdatingApplicationSelection = false;
         }
     }
 

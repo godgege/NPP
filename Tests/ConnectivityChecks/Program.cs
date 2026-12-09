@@ -173,10 +173,16 @@ sealed class TestProxy : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _stop.CancelAsync();
-        _listener.Stop();
-        await _accept;
-        await Task.WhenAll(_clients);
-        _stop.Dispose();
+        try
+        {
+            await _stop.CancelAsync();
+            await _accept;
+            await Task.WhenAll(_clients);
+        }
+        finally
+        {
+            _listener.Stop();
+            _stop.Dispose();
+        }
     }
 }

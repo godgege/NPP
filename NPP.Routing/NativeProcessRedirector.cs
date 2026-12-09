@@ -86,6 +86,35 @@ public sealed class NativeProcessRedirector : IRoutingBackend
         }, cancellationToken);
     }
 
+    public Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        return Task.Run(() =>
+        {
+            lock (_ruleLock)
+            {
+                if (!IsActive) throw new InvalidOperationException("分流已停止。");
+                var removedPaths = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var indexes = new List<nuint>();
+                var retained = new List<string>(_rulePaths.Length);
+                for (var index = 0; index < _rulePaths.Length; index++)
+                {
+                    var path = _rulePaths[index];
+                    if (removedPaths.Contains(path))
+                        indexes.Add((nuint)index);
+                    else
+                        retained.Add(path);
+                }
+                if (indexes.Count == 0) return;
+
+                var updated = retained.ToArray();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_api.RemoveRules(indexes.ToArray()))
+                    throw new InvalidOperationException("重定向器未能移除应用规则。");
+                _rulePaths = updated;
+            }
+        }, cancellationToken);
+    }
+
     public async Task StopAsync()
     {
         if (!IsActive) return;

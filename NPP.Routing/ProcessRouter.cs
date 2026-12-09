@@ -7,6 +7,7 @@ public interface IRoutingBackend
     bool IsActive { get; }
     Task StartAsync(RoutingRequest request, CancellationToken cancellationToken);
     Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken);
+    Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken);
     Task StopAsync();
     TrafficSnapshot ReadTraffic();
     IReadOnlyList<RuleDownload> ReadRuleDownloads() => [];
@@ -51,14 +52,21 @@ public sealed class ProcessRouter(IRoutingBackend backend)
         finally { _gate.Release(); }
     }
 
-    public async Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
+    public Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
+        UpdateExecutablePathsAsync(paths, backend.AddExecutablePathsAsync, cancellationToken);
+
+    public Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
+        UpdateExecutablePathsAsync(paths, backend.RemoveExecutablePathsAsync, cancellationToken);
+
+    private async Task UpdateExecutablePathsAsync(IReadOnlyList<string> paths,
+        Func<IReadOnlyList<string>, CancellationToken, Task> update, CancellationToken cancellationToken)
     {
         var normalized = ProcessPathRules.NormalizeExecutables(paths);
         await _gate.WaitAsync(cancellationToken);
         try
         {
             if (!backend.IsActive) throw new InvalidOperationException("分流已停止。");
-            await backend.AddExecutablePathsAsync(normalized, cancellationToken);
+            await update(normalized, cancellationToken);
         }
         finally { _gate.Release(); }
     }

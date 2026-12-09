@@ -352,10 +352,46 @@ bool eh_append_rules(const wchar_t* const* patterns, size_t count)
 	}
 }
 
+bool eh_remove_rules(const size_t* indexes, size_t count)
+{
+	CallbackGuard guard;
+	if (!guard || indexes == nullptr || count == 0) return false;
+	try
+	{
+		lock_guard<mutex> lock(ruleUpdateLock);
+		const auto current = compiledHandleRules.load();
+		if (!current || count > current->size()) return false;
+
+		for (size_t i = 0; i < count; ++i)
+		{
+			if (indexes[i] >= current->size() || (i > 0 && indexes[i] <= indexes[i - 1]))
+				return false;
+		}
+
+		auto updated = make_shared<vector<CompiledRule>>();
+		updated->reserve(current->size() - count);
+		size_t removal = 0;
+		for (size_t i = 0; i < current->size(); ++i)
+		{
+			if (removal < count && indexes[removal] == i)
+				++removal;
+			else
+				updated->push_back((*current)[i]);
+		}
+
+		compiledHandleRules.store(move(updated));
+		return true;
+	}
+	catch (const exception&)
+	{
+		return false;
+	}
+}
+
 DownloadCounter findHandleRule(DWORD id, const wstring& name)
 {
 	const auto rules = compiledHandleRules.load();
-	if (!rules) return {};
+	if (!rules || rules->empty()) return {};
 	if (auto rule = matchHandleName(*rules, name))
 		return rule;
 

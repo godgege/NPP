@@ -8,6 +8,7 @@ bool eh_init();
 void eh_begin_shutdown();
 void eh_free();
 bool eh_append_rules(const wchar_t* const* patterns, size_t count);
+bool eh_remove_rules(const size_t* indexes, size_t count);
 size_t eh_read_downloads(ULONG64* values, size_t capacity);
 
 void threadStart();

@@ -414,4 +414,9 @@ extern "C" {
 	{
 		return eh_append_rules(patterns, count) ? TRUE : FALSE;
 	}
+
+	__declspec(dllexport) BOOL __cdecl aio_removeRules(const size_t* indexes, size_t count)
+	{
+		return eh_remove_rules(indexes, count) ? TRUE : FALSE;
+	}
 }

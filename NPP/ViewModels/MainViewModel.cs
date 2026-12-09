@@ -43,7 +43,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _homeInitializationSucceeded;
     private bool _isStartingRouting;
     private bool _reconcileAfterStop;
-    private CancellationTokenSource? _applicationScanCts;
+    private CancellationTokenSource? _applicationSelectionCts;
     private CancellationTokenSource? _appRefreshCts;
 
     [ObservableProperty]
@@ -64,19 +64,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _searchText = string.Empty;
 
-    private bool _isApplicationScanning;
+    private bool _isUpdatingApplicationSelection;
 
     private string _applicationSelectionStatusText = string.Empty;
 
-    public bool IsApplicationScanning
+    public bool IsUpdatingApplicationSelection
     {
-        get => _isApplicationScanning;
+        get => _isUpdatingApplicationSelection;
         private set
         {
-            if (!SetProperty(ref _isApplicationScanning, value))
+            if (!SetProperty(ref _isUpdatingApplicationSelection, value))
                 return;
 
-            OnApplicationScanningStateChanged();
+            OnApplicationSelectionUpdateStateChanged();
         }
     }
 
@@ -135,18 +135,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public bool CanRetryHomeLoad => !IsHomeLoading && !_homeInitializationSucceeded;
 
-    public bool CanEditConfiguration => CanCommitConfiguration && !IsApplicationScanning && !IsRefreshingApps;
+    public bool CanEditConfiguration => CanCommitConfiguration && !IsUpdatingApplicationSelection && !IsRefreshingApps;
 
-    private bool CanSelectApplicationWhileRunning => CanCommitApplicationSelection &&
+    private bool CanChangeApplicationListWhileRunning => CanCommitApplicationSelection &&
                                                      CurrentState == RoutingState.Running &&
-                                                     !IsApplicationScanning &&
+                                                     !IsUpdatingApplicationSelection &&
                                                      !IsRefreshingApps;
 
-    private bool CanAddApplicationFile => CanEditConfiguration || CanSelectApplicationWhileRunning;
+    private bool CanAddApplicationFile => CanEditConfiguration || CanChangeApplicationListWhileRunning;
 
     public bool CanBrowseApplications => IsHomeLoaded && !_isShuttingDown;
 
-    public bool CanRefreshApps => CanBrowseApplications && !IsRefreshingApps && !IsApplicationScanning && !_isStartingRouting;
+    public bool CanRefreshApps => CanBrowseApplications && !IsRefreshingApps && !IsUpdatingApplicationSelection && !_isStartingRouting;
 
     public string RefreshAppsButtonText => IsRefreshingApps ? "刷新中…" : "刷新";
 
@@ -174,7 +174,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                 _homeInitializationSucceeded &&
                                 !_isShuttingDown &&
                                 !_isStartingRouting &&
-                                (!IsApplicationScanning || CurrentState == RoutingState.Running) &&
+                                (!IsUpdatingApplicationSelection || CurrentState == RoutingState.Running) &&
                                 _routingManager.CanStartStop;
 
     public event EventHandler<string>? RoutingStartFailed;
@@ -460,7 +460,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _routingManager.PropertyChanged -= RoutingManager_PropertyChanged;
         _routingManager.RuleDownloadRatesUpdated -= UpdateRuleDownloadRates;
-        RequestCancellation(_applicationScanCts);
+        RequestCancellation(_applicationSelectionCts);
         RequestCancellation(_applicationPreviewCancellation);
         _applicationPreviewCancellation.Dispose();
         RequestCancellation(_saveCts);
@@ -499,7 +499,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         StopApplicationLaunchSession();
         UpdateApplicationLaunchMonitor();
         RequestCancellation(_appRefreshCts);
-        RequestCancellation(_applicationScanCts);
+        RequestCancellation(_applicationSelectionCts);
         RequestCancellation(_applicationPreviewCancellation);
         RequestCancellation(_saveCts);
         OnPropertyChanged(nameof(CanStartStop));
@@ -573,11 +573,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void UpdateRuleEditState()
     {
         var editable = CanEditConfiguration;
-        var canSelectWhileRunning = CanSelectApplicationWhileRunning;
+        var canChangeWhileRunning = CanChangeApplicationListWhileRunning;
         foreach (var row in _applicationRows.Values)
         {
             row.IsEditable = editable;
-            row.CanSelectWhileRunning = canSelectWhileRunning;
+            row.CanChangeWhileRunning = canChangeWhileRunning;
             UpdateApplicationLaunchAvailability(row);
         }
         foreach (var group in ProcessGroups)
@@ -652,7 +652,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnApplicationScanningStateChanged()
+    private void OnApplicationSelectionUpdateStateChanged()
     {
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
@@ -677,7 +677,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!CanEditConfiguration)
             return;
 
-        RequestCancellation(_applicationScanCts);
+        RequestCancellation(_applicationSelectionCts);
         foreach (var app in _allApps)
             app.IsSelected = false;
         foreach (var row in _applicationRows.Values)
@@ -753,7 +753,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var groups = ProcessGroups.ToLookup(group => group.SourceKey, StringComparer.OrdinalIgnoreCase);
         var rows = new Dictionary<string, ApplicationListItem>(StringComparer.OrdinalIgnoreCase);
         var editable = CanEditConfiguration;
-        var canSelectWhileRunning = CanSelectApplicationWhileRunning;
+        var canChangeWhileRunning = CanChangeApplicationListWhileRunning;
 
         void AddRow(string sourceKey, string name, string path, ApplicationTargetKind kind,
             InstalledApp? installedApp = null, IReadOnlyList<string>? fixedExecutables = null)
@@ -768,7 +768,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             row.RuleGroup = groups[sourceKey].FirstOrDefault();
             row.IsEditable = editable;
-            row.CanSelectWhileRunning = canSelectWhileRunning;
+            row.CanChangeWhileRunning = canChangeWhileRunning;
             ConfigureApplicationLaunchRow(row);
             rows.Add(sourceKey, row);
         }
@@ -866,13 +866,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ScanSelectedApplicationAsync(ApplicationListItem row, bool applyLive)
     {
-        var previousCts = _applicationScanCts;
-        var cts = new CancellationTokenSource();
-        _applicationScanCts = cts;
-        RequestCancellation(previousCts);
-        RequestCancellation(_saveCts);
-
-        IsApplicationScanning = true;
+        var cts = BeginApplicationSelectionUpdate();
         ApplicationSelectionStatusText = string.Empty;
         row.SelectionMessage = "正在读取可执行程序…";
 
@@ -947,22 +941,38 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (ReferenceEquals(cts, _applicationScanCts))
-            {
-                _applicationScanCts = null;
-                IsApplicationScanning = false;
-            }
-
-            cts.Dispose();
-            if (applyLive && _reconcileAfterStop && CanCommitConfiguration)
-                await RefreshAppsCoreAsync();
+            await FinishApplicationSelectionUpdateAsync(cts, applyLive);
         }
+    }
+
+    private CancellationTokenSource BeginApplicationSelectionUpdate()
+    {
+        var previous = _applicationSelectionCts;
+        var cancellation = new CancellationTokenSource();
+        _applicationSelectionCts = cancellation;
+        RequestCancellation(previous);
+        RequestCancellation(_saveCts);
+        IsUpdatingApplicationSelection = true;
+        return cancellation;
+    }
+
+    private async Task FinishApplicationSelectionUpdateAsync(CancellationTokenSource cancellation, bool applyLive)
+    {
+        if (ReferenceEquals(cancellation, _applicationSelectionCts))
+        {
+            _applicationSelectionCts = null;
+            IsUpdatingApplicationSelection = false;
+        }
+
+        cancellation.Dispose();
+        if (applyLive && _reconcileAfterStop && CanCommitConfiguration)
+            await RefreshAppsCoreAsync();
     }
 
     private bool IsCurrentApplicationScan(CancellationTokenSource cts)
     {
         return !cts.IsCancellationRequested &&
-               ReferenceEquals(cts, _applicationScanCts);
+               ReferenceEquals(cts, _applicationSelectionCts);
     }
 
     [RelayCommand(CanExecute = nameof(CanStartStop))]
@@ -1037,7 +1047,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task<bool> StopCoreAsync()
     {
-        RequestCancellation(_applicationScanCts);
+        RequestCancellation(_applicationSelectionCts);
         var stopped = await _routingManager.StopAsync();
         if (stopped && _reconcileAfterStop && CanCommitConfiguration)
             await RefreshAppsCoreAsync();
@@ -1171,18 +1181,57 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public Task RemoveApplicationEntryAsync(ApplicationListItem row)
     {
-        if (!CanEditConfiguration || !row.IsManualEntry || !IsCurrentApplicationRow(row))
+        if (!row.CanRemove || !IsCurrentApplicationRow(row))
             return Task.CompletedTask;
 
-        _appState.Settings.Routing.ManualApplicationTargets.Remove(row.SourceKey);
-        _appState.Settings.Routing.ApplicationLaunch.Remove(row.SourceKey);
-        _explicitlyRemovedSourceKeys.Add(row.SourceKey);
-        if (row.RuleGroup is { } group)
-            ProcessGroups.Remove(group);
+        return TrackBackgroundOperationAsync(RemoveApplicationEntryCoreAsync(row, IsRoutingRunning));
+    }
 
-        ApplicationSelectionStatusText = $"已移除 {row.Name}";
-        ApplyFilter();
-        return TrackBackgroundOperationAsync(SaveSelectionAsync());
+    private async Task RemoveApplicationEntryCoreAsync(ApplicationListItem row, bool applyLive)
+    {
+        var cancellation = BeginApplicationSelectionUpdate();
+        try
+        {
+            var group = row.RuleGroup;
+            if (applyLive && group is not null)
+            {
+                var retainedPaths = ProcessGroups.Where(other => !ReferenceEquals(other, group))
+                    .SelectMany(other => other.Processes).Where(process => process.IsSelected)
+                    .Select(process => NormalizePath(process.FullPath));
+                var removedPaths = group.Processes.Where(process => process.IsSelected)
+                    .Select(process => NormalizePath(process.FullPath))
+                    .Except(retainedPaths, StringComparer.OrdinalIgnoreCase).ToArray();
+                if (removedPaths.Length > 0)
+                {
+                    ApplicationSelectionStatusText = $"正在移除 {row.Name} 的分流规则…";
+                    await _routingManager.RemoveApplicationRulesAsync(removedPaths, cancellation.Token);
+                }
+            }
+
+            _appState.Settings.Routing.ManualApplicationTargets.Remove(row.SourceKey);
+            _appState.Settings.Routing.ApplicationLaunch.Remove(row.SourceKey);
+            _explicitlyRemovedSourceKeys.Add(row.SourceKey);
+            if (group is not null)
+                ProcessGroups.Remove(group);
+
+            ApplicationSelectionStatusText = $"已移除 {row.Name}";
+            ApplyFilter();
+            if (!await SaveSelectionAsync() && applyLive)
+                ApplicationSelectionStatusText = $"已移除 {row.Name} · {ApplicationSelectionStatusText}";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            ApplicationSelectionStatusText = string.Empty;
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Error(exception, "Failed to remove routing application {ApplicationPath}", row.InstallPath);
+            ApplicationSelectionStatusText = $"移除 {row.Name} 失败：{exception.Message}";
+        }
+        finally
+        {
+            await FinishApplicationSelectionUpdateAsync(cancellation, applyLive);
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanEditConfiguration))]

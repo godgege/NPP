@@ -14,7 +14,8 @@ public partial class RoutingManager : ObservableObject
     private readonly ApplicationState _appState;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
-    private IReadOnlyList<string> _currentProcessNames = Array.Empty<string>();
+    private IReadOnlyList<string> _currentExecutablePaths = [];
+    private readonly Dictionary<string, ulong> _previousRuleTotals = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _trafficMonitorCts;
     private Task? _trafficMonitorTask;
 
@@ -27,7 +28,8 @@ public partial class RoutingManager : ObservableObject
 
     public bool CanStartStop => CurrentState is RoutingState.Stopped or RoutingState.Running;
 
-    public IReadOnlyList<string> CurrentProcessNames => _currentProcessNames;
+    public IReadOnlyList<string> CurrentProcessNames => _currentExecutablePaths
+        .Select(path => Path.GetFileName(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     internal event Action<IReadOnlyDictionary<string, double>>? RuleDownloadRatesUpdated;
 
     public RoutingManager(ProcessRouter router, ApplicationState appState)
@@ -77,12 +79,10 @@ public partial class RoutingManager : ObservableObject
             }
 
             CurrentState = RoutingState.Starting;
-            _currentProcessNames = selectedProcesses.Select(process => process.FileName)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            OnPropertyChanged(nameof(CurrentProcessNames));
+            var paths = selectedProcesses.Select(process => process.FullPath).ToArray();
+            SetCurrentExecutablePaths(paths);
             StatusText = "启动中...";
             var options = _appState.Settings.Routing.Advanced with { };
-            var paths = selectedProcesses.Select(process => process.FullPath).ToArray();
             var endpoint = new ProxyEndpoint(proxyHost, port);
             await _router.StartAsync(new RoutingRequest(endpoint, paths, options));
             CurrentState = RoutingState.Running;
@@ -97,8 +97,7 @@ public partial class RoutingManager : ObservableObject
             log.Error(ex, "无法启用应用分流，代理地址 {Host}，端口 {Port}", proxyHost, proxyPort);
             if (_router.IsStopped)
             {
-                _currentProcessNames = Array.Empty<string>();
-                OnPropertyChanged(nameof(CurrentProcessNames));
+                SetCurrentExecutablePaths([]);
                 StatusText = $"启动失败: {GetFailureMessage(ex)}";
                 CurrentState = RoutingState.Stopped;
             }
@@ -128,14 +127,37 @@ public partial class RoutingManager : ObservableObject
             var paths = processes.Where(process => process.IsSelected).Select(process => process.FullPath).ToArray();
             if (paths.Length == 0 || paths.Any(path => !File.Exists(path)))
                 throw new InvalidOperationException("应用的可执行文件已移动或无法访问，请刷新后重试。");
-            var processNames = _currentProcessNames.Concat(paths.Select(path => Path.GetFileName(path)))
+            var updated = _currentExecutablePaths.Concat(paths)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
             await _router.AddExecutablePathsAsync(paths, cancellationToken);
-            _currentProcessNames = processNames;
-            OnPropertyChanged(nameof(CurrentProcessNames));
+            SetCurrentExecutablePaths(updated);
         }
         finally { _operationLock.Release(); }
+    }
+
+    public async Task RemoveApplicationRulesAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        await _operationLock.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (CurrentState != RoutingState.Running)
+                throw new InvalidOperationException("分流已停止。");
+
+            var retained = _currentExecutablePaths.Except(paths, StringComparer.OrdinalIgnoreCase).ToArray();
+            await _router.RemoveExecutablePathsAsync(paths, cancellationToken);
+            foreach (var path in paths)
+                _previousRuleTotals.Remove(path);
+            SetCurrentExecutablePaths(retained);
+        }
+        finally { _operationLock.Release(); }
+    }
+
+    private void SetCurrentExecutablePaths(IReadOnlyList<string> paths)
+    {
+        _currentExecutablePaths = paths;
+        OnPropertyChanged(nameof(CurrentProcessNames));
     }
 
     public Task<bool> StopAsync()
@@ -159,8 +181,7 @@ public partial class RoutingManager : ObservableObject
             await StopTrafficMonitorAsync();
             await _router.StopAsync();
 
-            _currentProcessNames = Array.Empty<string>();
-            OnPropertyChanged(nameof(CurrentProcessNames));
+            SetCurrentExecutablePaths([]);
             CurrentState = RoutingState.Stopped;
             StatusText = "已停止";
             log.Information("应用分流已停止");
@@ -184,6 +205,7 @@ public partial class RoutingManager : ObservableObject
 
     private void StartTrafficMonitor()
     {
+        _previousRuleTotals.Clear();
         var cts = new CancellationTokenSource();
         _trafficMonitorCts = cts;
         _trafficMonitorTask = MonitorTrafficAsync(cts.Token);
@@ -230,7 +252,6 @@ public partial class RoutingManager : ObservableObject
     private async Task MonitorTrafficAsync(CancellationToken token)
     {
         var hasLoggedTraffic = false;
-        var previousTotals = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
         var lastSample = Stopwatch.GetTimestamp();
 
         while (true)
@@ -262,9 +283,9 @@ public partial class RoutingManager : ObservableObject
             var rates = new Dictionary<string, double>(rules.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var rule in rules)
             {
-                var previous = previousTotals.GetValueOrDefault(rule.ExecutablePath);
+                var previous = _previousRuleTotals.GetValueOrDefault(rule.ExecutablePath);
                 rates[rule.ExecutablePath] = rule.Bytes >= previous ? (rule.Bytes - previous) / seconds : 0;
-                previousTotals[rule.ExecutablePath] = rule.Bytes;
+                _previousRuleTotals[rule.ExecutablePath] = rule.Bytes;
             }
             void PublishRates()
             {

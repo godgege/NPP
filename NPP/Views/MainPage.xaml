@@ -678,7 +678,7 @@
                                                                      Style="{StaticResource HomeTextButtonStyle}"
                                                                      Tag="{x:Bind}"
                                                                      Visibility="{x:Bind RemoveVisibility}"
-                                                                     IsEnabled="{x:Bind IsEditable, Mode=OneWay}"
+                                                                     IsEnabled="{x:Bind CanRemove, Mode=OneWay}"
                                                                      Click="RemoveApplicationEntry_Click" />
                                                          </StackPanel>
                                                      </Grid>

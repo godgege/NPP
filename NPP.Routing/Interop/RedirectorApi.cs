@@ -17,6 +17,7 @@ internal interface IRedirectorApi
     bool Set(RedirectorOption option, string value);
     bool Initialize();
     bool AppendRules(string[] patterns);
+    bool RemoveRules(nuint[] indexes);
     void Shutdown();
     TrafficSnapshot ReadTraffic();
     bool TryReadRuleDownloads(ulong[] values) => false;
@@ -34,6 +35,15 @@ internal sealed class RedirectorApi : IRedirectorApi
         catch (EntryPointNotFoundException exception)
         {
             throw new NotSupportedException("当前分流组件不支持运行中添加应用。", exception);
+        }
+    }
+
+    public bool RemoveRules(nuint[] indexes)
+    {
+        try { return RemoveNativeRules(indexes, (nuint)indexes.Length); }
+        catch (EntryPointNotFoundException exception)
+        {
+            throw new NotSupportedException("当前分流组件不支持运行中移除应用。", exception);
         }
     }
 
@@ -68,6 +78,9 @@ internal sealed class RedirectorApi : IRedirectorApi
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AppendNativeRules(
         [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] patterns, nuint count);
+    [DllImport(Library, EntryPoint = "aio_removeRules", CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveNativeRules([In] nuint[] indexes, nuint count);
     [DllImport(Library, EntryPoint = "aio_free", CallingConvention = CallingConvention.Cdecl)]
     private static extern void ShutdownNative();
     [DllImport(Library, EntryPoint = "aio_getUP", CallingConvention = CallingConvention.Cdecl)]
