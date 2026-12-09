@@ -7,6 +7,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using NPP.Models;
 using NPP.Helpers;
@@ -307,11 +308,14 @@ public sealed partial class MainWindow : Window
             _ = CheckForUpdatesOnStartupAsync(settings.CheckBetaUpdate);
 
         _ = _connectivity.CheckHomeAsync(_mainViewModel.ProxyHost, _mainViewModel.ProxyPort, startup: true);
+        await _homeInitializationTask;
+        if (_exitInProgress)
+            return;
+
         // 内置节点和应用分流独立启动。分流规则可以在节点的 SOCKS5 端口就绪之前安装。
         var nodeStartup = settings.Nodes.AutoStart
             ? StartEmbeddedClientAsync()
             : Task.CompletedTask;
-        await _homeInitializationTask;
         var shouldAutoStartProxy = settings.Routing.AutoStart;
         var started = await _mainViewModel.StartIfConfiguredAsync();
         if (shouldAutoStartProxy && !started && (Program.IsStartupLaunch || settings.MinimizeWhenStarted))
@@ -322,11 +326,11 @@ public sealed partial class MainWindow : Window
 
     private async Task StartEmbeddedClientAsync()
     {
-        if (_exitInProgress)
-            return;
         try
         {
-            await _embeddedClient.EnsureStartedAsync(WindowNative.GetWindowHandle(this));
+            await WaitForStartupFrameAsync(_embeddedClient.ShutdownToken);
+            if (!_exitInProgress && App.State.Settings.Nodes.AutoStart)
+                await _embeddedClient.EnsureStartedAsync(WindowNative.GetWindowHandle(this));
         }
         catch (OperationCanceledException) { }
         catch (Exception exception)
@@ -337,6 +341,38 @@ public sealed partial class MainWindow : Window
             ShowNotification("内置 v2rayN 启动失败，可在“代理节点”页重试", isInfo: false);
         }
     }
+
+    private async Task WaitForStartupFrameAsync(CancellationToken cancellationToken)
+    {
+        // Tray launches and minimized windows can complete initialization without a presented frame.
+        if (!CanRenderStartupFrame())
+            return;
+
+        var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnRendered(object? sender, object args)
+        {
+            if (ContentFrame.IsLoaded)
+                frame.TrySetResult();
+        }
+
+        void OnWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+        {
+            if (!CanRenderStartupFrame())
+                frame.TrySetResult();
+        }
+
+        CompositionTarget.Rendered += OnRendered;
+        AppWindow.Changed += OnWindowChanged;
+        try { await frame.Task.WaitAsync(cancellationToken); }
+        finally
+        {
+            CompositionTarget.Rendered -= OnRendered;
+            AppWindow.Changed -= OnWindowChanged;
+        }
+    }
+
+    private bool CanRenderStartupFrame() => AppWindow.IsVisible &&
+        AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
 
     private void EmbeddedClient_StateChanged(object? sender, EventArgs args)
     {

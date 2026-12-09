@@ -100,7 +100,7 @@ public sealed class EmbeddedV2rayNService
                     Log.ForContext("LogCategory", "代理节点").Information("内置 v2rayN 已启动，PID {ProcessId}", process.Id);
                     return;
                 }
-                await Task.Delay(100, startup.Token);
+                await Task.Delay(25, startup.Token);
             }
             throw new TimeoutException("v2rayN 窗口启动超时，可点击重试。");
         }

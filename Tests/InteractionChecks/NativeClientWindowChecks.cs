@@ -14,6 +14,8 @@ internal static class NativeClientWindowChecks
         nint child = 0;
         try
         {
+            CheckBackgroundStartup(owner, check);
+
             using var embedded = new EmbeddedWindow();
             embedded.SetBounds(30, 70, 500, 300);
             embedded.Create(owner);
@@ -47,6 +49,38 @@ internal static class NativeClientWindowChecks
         }
     }
 
+    private static void CheckBackgroundStartup(nint owner, Action<bool, string> check)
+    {
+        // v2rayN can restore a title-bar-only window from a previous background start.
+        var main = CreateWindowEx(0, "Static", "v2rayN - V8.0.1 - X64", 0, 0, 0, 600, 32, 0, 0, 0, 0);
+        var dialog = CreateWindowEx(0, "Static", "NPP fixture dialog", 0, 0, 0, 500, 300, 0, 0, 0, 0);
+        try
+        {
+            if (main == 0 || dialog == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            check(EmbeddedWindow.FindMainWindow(Environment.ProcessId) == main,
+                "a title-bar-only v2rayN window is found ahead of unrelated full-size windows");
+
+            if (!GetWindowRect(main, out var original))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            using var embedded = new EmbeddedWindow();
+            embedded.Create(owner);
+            embedded.Attach(main);
+            check(GetWindowRect(main, out var beforeLayout) &&
+                  beforeLayout.Right - beforeLayout.Left == original.Right - original.Left &&
+                  beforeLayout.Bottom - beforeLayout.Top == original.Bottom - original.Top,
+                "attaching before the node page is laid out preserves the client size");
+            embedded.SetBounds(30, 70, 500, 300);
+            check(GetClientRect(main, out var afterLayout) && afterLayout.Right == 500 && afterLayout.Bottom == 300,
+                "the first node page layout restores a title-bar-only client to the viewport size");
+        }
+        finally
+        {
+            if (main != 0) DestroyWindow(main);
+            if (dialog != 0) DestroyWindow(dialog);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -55,6 +89,7 @@ internal static class NativeClientWindowChecks
     [DllImport("user32.dll")] private static extern nint GetParent(nint window);
     [DllImport("user32.dll")] private static extern nint GetTopWindow(nint window);
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out Rect rect);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyWindow(nint window);

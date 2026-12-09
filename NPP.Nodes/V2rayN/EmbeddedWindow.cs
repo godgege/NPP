@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace NPP.Nodes.V2rayN;
@@ -9,6 +10,8 @@ internal sealed class EmbeddedWindow : IDisposable
 {
     private const int StyleIndex = -16;
     private const int ExtendedStyleIndex = -20;
+    private const uint OwnerWindow = 4; // GW_OWNER
+    private const string MainWindowTitlePrefix = "v2rayN - V";
     private const long Child = 0x40000000;
     private const long Popup = 0x80000000;
     private const long Frame = 0x00CF0000;
@@ -67,8 +70,9 @@ internal sealed class EmbeddedWindow : IDisposable
 
     private void ResizeChild()
     {
-        if (IsAttached)
-            SetWindowPos(_child, 0, 0, 0, Math.Max(1, _bounds.Width), Math.Max(1, _bounds.Height), 0x0034);
+        // A background start can precede the node page's first layout. The client saves its window size on exit.
+        if (IsAttached && _bounds.Width > 0 && _bounds.Height > 0)
+            SetWindowPos(_child, 0, 0, 0, _bounds.Width, _bounds.Height, 0x0034);
     }
 
     public void SetVisible(bool visible)
@@ -113,9 +117,13 @@ internal sealed class EmbeddedWindow : IDisposable
         }
     }
 
-    public static nint FindMainWindow(int processId) => FindProcessWindow(processId, window =>
-        GetWindow(window, 4) == 0 && GetWindowTextLength(window) > 0 && GetWindowRect(window, out var rect) &&
-        rect.Right - rect.Left >= 400 && rect.Bottom - rect.Top >= 250);
+    public static nint FindMainWindow(int processId)
+    {
+        var title = new StringBuilder(256);
+        return FindProcessWindow(processId, window =>
+            GetWindow(window, OwnerWindow) == 0 && GetWindowText(window, title, title.Capacity) > 0 &&
+            title.ToString().StartsWith(MainWindowTitlePrefix, StringComparison.Ordinal));
+    }
 
     internal static nint FindProcessWindow(int processId, Func<nint, bool> matches)
     {
@@ -181,9 +189,6 @@ internal sealed class EmbeddedWindow : IDisposable
         _bounds = default;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rect { public int Left, Top, Right, Bottom; }
-
     private delegate bool EnumWindowsCallback(nint window, nint parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint CreateWindowEx(int extendedStyle, string className, string title,
@@ -200,8 +205,8 @@ internal sealed class EmbeddedWindow : IDisposable
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsCallback callback, nint parameter);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int processId);
     [DllImport("user32.dll")] private static extern int GetWindowTextLength(nint window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint window, StringBuilder title, int capacity);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
-    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll")] private static extern nint SendMessageTimeout(nint window, uint message, nuint wParam, nint lParam, uint flags, uint timeout, out nuint result);
 }
 
