@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Microsoft.UI.Dispatching;
 using NPP.Configuration;
 using NPP.Models;
@@ -445,9 +446,17 @@ internal static class InteractionChecks
         var thirdDirectory = Directory.CreateDirectory(Path.Combine(root, "Live Third"));
         var thirdExe = Path.Combine(thirdDirectory.FullName, "third.exe");
         await File.WriteAllTextAsync(thirdExe, "test executable");
+        row.IsExpanded = true;
+        var listChanges = new List<NotifyCollectionChangedAction>();
+        void RecordChange(object? sender, NotifyCollectionChangedEventArgs args) => listChanges.Add(args.Action);
+        viewModel.FilteredApps.CollectionChanged += RecordChange;
         await viewModel.AddApplicationExecutableAsync(thirdExe);
         await viewModel.AddApplicationExecutableAsync(thirdExe);
+        viewModel.FilteredApps.CollectionChanged -= RecordChange;
         var thirdRow = viewModel.FilteredApps.Single(item => item.InstallPath == thirdExe);
+        check(listChanges.SequenceEqual([NotifyCollectionChangedAction.Add]) &&
+              viewModel.FilteredApps.Contains(row) && row.IsExpanded,
+            "adding an application inserts one row and preserves the existing expanded row");
         await new SettingsStore(reloaded).LoadAsync();
         check(viewModel.AddApplicationFileCommand.CanExecute(null) && thirdRow.CanToggleSelection && !thirdRow.IsSelected &&
               backend.AddedPaths.SequenceEqual([newExe]) && reloaded.Settings.Routing.ManualApplicationTargets.ContainsKey(thirdRow.SourceKey) &&

@@ -186,11 +186,10 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
 
     private async void ApplicationDetails_Expanding(Expander sender, ExpanderExpandingEventArgs args)
     {
-        if (sender.DataContext is ApplicationListItem row)
-        {
-            row.IsExpanded = true;
+        // Let the Expander finish changing its state and updating the two-way binding first.
+        await Task.Yield();
+        if (_isPageActive && sender.IsExpanded && sender.DataContext is ApplicationListItem row)
             await ViewModel.ShowApplicationDetailsAsync(row);
-        }
     }
 
     private void ApplicationRowControls_SizeChanged(object sender, SizeChangedEventArgs e)

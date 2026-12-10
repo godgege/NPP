@@ -74,6 +74,10 @@
                         <MenuFlyoutItem Text="复制日志路径" Tag="Copy" Click="LogFileAction_Click">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="打开崩溃日志目录" Tag="CrashDirectory" Click="LogFileAction_Click">
+                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
                     </MenuFlyout>
                 </Button.Flyout>
             </Button>

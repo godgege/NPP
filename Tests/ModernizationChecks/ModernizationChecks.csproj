@@ -9,9 +9,11 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Serilog.Sinks.File" Version="5.0.0" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="8.0.1" />
     <ProjectReference Include="..\..\NPP.Routing\NPP.Routing.csproj" />
     <ProjectReference Include="..\..\NPP.Nodes\NPP.Nodes.csproj" />
     <Compile Include="..\..\NPP\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
+    <Compile Include="..\..\NPP\Crash\*.cs" Link="Crash\%(Filename)%(Extension)" />
     <Compile Include="..\..\NPP\Models\ApplicationState.cs" Link="ApplicationState.cs" />
     <Compile Include="..\..\NPP\Models\ApplicationVersion.cs" Link="ApplicationVersion.cs" />
     <Compile Include="..\..\NPP\Services\UiLogSink.cs" Link="UiLogSink.cs" />

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using NPP.Configuration;
+using NPP.Crash;
 using NPP.Helpers;
 using NPP.Models;
 using NPP.Nodes;
@@ -23,6 +24,7 @@ public partial class App : Application
 
     public App()
     {
+        UnhandledException += (_, args) => CrashReporter.Record("WinUI.UnhandledException", (object?)args.Exception ?? args.Message);
         InitializeComponent();
         var executable = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
         var applicationDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory;
@@ -51,12 +53,15 @@ public partial class App : Application
         }
         catch (Exception exception)
         {
+            CrashReporter.Record("NPP startup", exception);
             Log.Fatal(exception, "NPP 启动初始化失败");
             Log.CloseAndFlush();
             Environment.Exit(-1);
             return;
         }
 
+        var crashLogs = Services.GetRequiredService<CrashLogFiles>();
+        _ = Task.Run(() => WindowsCrashEvents.TryImport(crashLogs, State.ExecutablePath));
         MainWindow = new MainWindow();
         if (State.Settings.MinimizeWhenStarted) MainWindow.MinimizeToTray();
         else MainWindow.Activate();
@@ -87,6 +92,7 @@ public partial class App : Application
         var services = new ServiceCollection();
         services.AddSingleton(State);
         services.AddSingleton(new SessionLogFiles(State.DataDirectory));
+        services.AddSingleton(new CrashLogFiles(State.DataDirectory));
         services.AddSingleton<SettingsStore>();
         services.AddSingleton<IRoutingBackend>(_ => new NativeProcessRedirector(State.ApplicationDirectory,
             Path.Combine(State.DataDirectory, "clients")));
@@ -104,7 +110,8 @@ public partial class App : Application
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<IAppDiscoveryService, AppDiscoveryService>();
         services.AddTransient<SettingsViewModel>();
-        services.AddTransient(provider => new LogViewModel(provider.GetRequiredService<SessionLogFiles>()));
+        services.AddTransient(provider => new LogViewModel(provider.GetRequiredService<SessionLogFiles>(),
+            provider.GetRequiredService<CrashLogFiles>()));
         services.AddSingleton<INavigationService, NavigationService>();
         return services.BuildServiceProvider();
     }

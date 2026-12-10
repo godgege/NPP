@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using NPP.Configuration;
+using NPP.Crash;
 using NPP.Models;
 using NPP.Routing;
 using NPP.Routing.Connectivity;
@@ -149,6 +150,41 @@ Check(rollingFiles.Length == 2 && rollingFiles.Sum(file => file.Length) < 11 * 1
 new SessionLogFiles(data).DeletePreviousLogs();
 Check(rollingSession.FindLatestFile() is null && File.Exists(Path.Combine(activeLogs, "application-notes.log")),
     "startup also removes the preceding session's rolled files while preserving unrelated files");
+
+var crashFiles = new CrashLogFiles(data);
+var crashTime = new DateTimeOffset(2026, 12, 10, 9, 15, 0, TimeSpan.FromHours(8));
+var sampleCrash = """
+    <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+      <EventData>
+        <Data Name="AppPath">C:\NPP\current\NPP.exe</Data>
+        <Data Name="AppVersion">1.6.0.69</Data>
+        <Data Name="ProcessId">0x5A</Data>
+        <Data Name="ProcessCreationTime">0x1DD86C27D148C51</Data>
+        <Data Name="ModuleName">Microsoft.UI.Xaml.dll</Data>
+        <Data Name="ExceptionCode">c000027b</Data>
+      </EventData>
+    </Event>
+    """;
+const string crashExecutable = @"c:\npp\current\npp.exe";
+WindowsCrashEvents.ImportEvent(crashFiles, @"C:\Other\NPP.exe", crashTime, sampleCrash);
+Check(!Directory.Exists(crashFiles.DirectoryPath), "Windows crash events for another executable path are ignored");
+crashFiles.Write(90, 0x1DD86C27D148C51, crashTime, "1.6.0+69", "WinUI.UnhandledException",
+    "System.InvalidOperationException: 示例异常\n   at NPP.Views.MainPage.ApplicationDetails_Expanding()");
+WindowsCrashEvents.ImportEvent(crashFiles, crashExecutable, crashTime, sampleCrash);
+new SessionLogFiles(data).DeletePreviousLogs();
+var crashText = File.ReadAllText(Directory.GetFiles(crashFiles.DirectoryPath).Single());
+Check(crashText.Contains("1.6.0+69") && crashText.Contains("示例异常") &&
+      crashText.Contains("ApplicationDetails_Expanding") && !crashText.Contains("Application Error"),
+    "a managed crash report survives session cleanup and retains its stack when Windows reports the same crash");
+
+var secondCrash = sampleCrash.Replace("0x1DD86C27D148C51", "0x1DD86C27D148C52", StringComparison.Ordinal);
+WindowsCrashEvents.ImportEvent(crashFiles, crashExecutable, crashTime, secondCrash);
+WindowsCrashEvents.ImportEvent(crashFiles, crashExecutable, crashTime, secondCrash);
+var crashReports = Directory.GetFiles(crashFiles.DirectoryPath);
+Check(crashReports.Length == 2 && crashReports.Select(File.ReadAllText).Any(report =>
+      report.Contains("Windows Application Error (Event 1000)") &&
+      report.Contains("Microsoft.UI.Xaml.dll") && report.Contains("c000027b")),
+    "Windows crash reports include the faulting module and exception code and distinguish process ID reuse");
 
 var state = new ApplicationState(application, Path.Combine(application, "NPP.exe"), data);
 var store = new SettingsStore(state);

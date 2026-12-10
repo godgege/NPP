@@ -110,15 +110,16 @@ public sealed partial class LogPage : Page
         LogFileMenuButton.IsEnabled = false;
         try
         {
-            var path = await Task.Run(() =>
+            var path = await Task.Run(() => action switch
             {
-                if (action == "Directory")
-                    return Directory.Exists(ViewModel.LogDirectory) ? ViewModel.LogDirectory : null;
-                return ViewModel.FindLatestLogFile();
+                "Directory" => Directory.Exists(ViewModel.LogDirectory) ? ViewModel.LogDirectory : null,
+                "CrashDirectory" => Directory.Exists(ViewModel.CrashLogDirectory) ? ViewModel.CrashLogDirectory : null,
+                _ => ViewModel.FindLatestLogFile()
             });
             if (path is null)
             {
-                ShowFileStatus("当前没有可打开的本地日志。", InfoBarSeverity.Informational);
+                ShowFileStatus(action == "CrashDirectory" ? "当前没有崩溃日志。" : "当前没有可打开的本地日志。",
+                    InfoBarSeverity.Informational);
                 return;
             }
 

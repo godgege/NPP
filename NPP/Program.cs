@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using NPP.Crash;
 using NPP.Services;
 using Serilog;
 using Velopack;
@@ -19,6 +20,7 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        CrashReporter.RegisterProcessHandler();
         VelopackApp.Build()
             .SetAutoApplyOnStartup(false)
             .Run();

@@ -748,7 +748,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyFilter()
+    private void ApplyFilter(string? addedSourceKey = null)
     {
         var groups = ProcessGroups.ToLookup(group => group.SourceKey, StringComparer.OrdinalIgnoreCase);
         var rows = new Dictionary<string, ApplicationListItem>(StringComparer.OrdinalIgnoreCase);
@@ -813,7 +813,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             .ToArray();
         if (!FilteredApps.SequenceEqual(visible))
         {
-            FilteredApps.ReplaceAll(visible);
+            var addedIndex = addedSourceKey is not null && rows.TryGetValue(addedSourceKey, out var addedRow)
+                ? Array.IndexOf(visible, addedRow) : -1;
+            if (addedIndex >= 0 && FilteredApps.Count + 1 == visible.Length &&
+                FilteredApps.SequenceEqual(visible.Where((_, index) => index != addedIndex)))
+                FilteredApps.Insert(addedIndex, visible[addedIndex]);
+            else
+                FilteredApps.ReplaceAll(visible);
             OnPropertyChanged(nameof(ApplicationListEmptyVisibility));
         }
         OnPropertyChanged(nameof(SelectedAppsTitle));
@@ -1175,7 +1181,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         ApplicationSelectionStatusText = $"已添加 {GetTargetName(normalizedPath)}";
-        ApplyFilter();
+        ApplyFilter(addedSourceKey: sourceKey);
         await SaveSelectionAsync();
     }
 
