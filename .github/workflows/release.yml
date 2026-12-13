@@ -15,17 +15,19 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-2022
+    runs-on: windows-2025
     env:
       RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.version || github.ref_name }}
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
-      - uses: microsoft/setup-msbuild@v2
+          dotnet-version: '11.0.x'
+      - uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
 
       - name: Validate release tag and build numbering
         shell: pwsh
@@ -47,7 +49,7 @@ jobs:
           try {
             [IO.File]::WriteAllBytes($env:NPP_MSIX_PFX_PATH, [Convert]::FromBase64String($env:NPP_MSIX_PFX_BASE64))
             Remove-Item Env:NPP_MSIX_PFX_BASE64
-            .\scripts\build.ps1 -Production -Version $env:RELEASE_VERSION -ReleaseTag $env:RELEASE_VERSION -PlatformToolset v143 -RepositoryUrl "https://github.com/$env:GITHUB_REPOSITORY"
+            .\scripts\build.ps1 -Production -Version $env:RELEASE_VERSION -ReleaseTag $env:RELEASE_VERSION -RepositoryUrl "https://github.com/$env:GITHUB_REPOSITORY"
           }
           finally { Remove-Item -LiteralPath $env:NPP_MSIX_PFX_PATH -Force -ErrorAction SilentlyContinue }
 

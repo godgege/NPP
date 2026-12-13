@@ -271,8 +271,9 @@ function Get-MSBuildPath {
     $programFilesX86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
     $vswherePath = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path -LiteralPath $vswherePath) {
-        $discoveredPaths = @(& $vswherePath -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe')
-        $discoveredPath = $discoveredPaths | Select-Object -First 1
+        $discoveredPath = & $vswherePath -latest -products '*' `
+            -requires Microsoft.Component.MSBuild Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
         if (-Not [string]::IsNullOrWhiteSpace($discoveredPath) -and (Test-Path -LiteralPath $discoveredPath)) {
             return $discoveredPath
         }
@@ -382,7 +383,7 @@ try {
     }
 
     # Use the same .NET runtime patch in local and CI builds.
-    $runtimeFrameworkVersion = '8.0.34'
+    $runtimeFrameworkVersion = '11.0.1'
     Write-Host "Publishing NPP $Version with self-contained .NET $runtimeFrameworkVersion..."
     $publishArguments = @(
         'publish',

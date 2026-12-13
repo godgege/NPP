@@ -17,19 +17,21 @@ permissions:
 jobs:
   build:
     name: Build and test NPP
-    runs-on: windows-2022
+    runs-on: windows-2025
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
 
       - name: Check build numbering and cleanup
         shell: pwsh
@@ -38,7 +40,7 @@ jobs:
       - name: Build NPP and sign a development MSIX
         id: build
         shell: pwsh
-        run: .\scripts\build.ps1 -PlatformToolset v143
+        run: .\scripts\build.ps1
 
       - name: Verify MSIX contents
         shell: pwsh
@@ -72,7 +74,7 @@ jobs:
           }
 
       - name: Upload NPP build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: NPP-MSIX-development-x64
           path: |

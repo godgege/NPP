@@ -33,7 +33,9 @@ MSIX 在包内提供 `nfdriver.sys` 和按需运行的驱动服务。分流使�
 
 ## 开发与构建
 
-环境要求：Windows (`win-x64`)、Visual Studio / .NET SDK。
+使用 Windows x64、.NET 11 SDK 和 Visual Studio 2026 18.12 或更新版本。在 Visual Studio Installer 中选择「使用 C++ 的桌面开发」和「WinUI 应用程序开发」的默认组件。`Redirector` 和 `DriverHost` 随解决方案一起编译，使用 Visual Studio 默认的 MSVC 工具集。
+
+在 Visual Studio 中打开 `NPP.sln`，选择 `Debug | x64` 进行调试。命令行使用以下脚本构建 MSIX。首次完整构建会还原 NuGet 依赖并准备 v2rayN 运行文件。
 
 ```powershell
 # 构建本地测试包：生成 NPP-x64-dev.msix 和用于验证签名的 NPP-development.cer
