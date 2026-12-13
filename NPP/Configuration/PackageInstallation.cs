@@ -1,12 +1,17 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Windows.ApplicationModel;
 
 namespace NPP.Configuration;
 
 internal static class PackageInstallation
 {
+    // Stable key component for NPP.exe in scripts/msi/pack.ps1.
+    private const string MsiExecutableComponent = "{49AFB576-1689-00EB-302C-136E071A473F}";
     public static bool HasIdentity { get; } = HasPackageIdentity();
+    private static readonly Lazy<bool> MsiRegistration = new(() => !HasIdentity && IsRegisteredMsiExecutable());
+    public static bool HasMsiRegistration => MsiRegistration.Value;
     // Cache while the app is healthy so crash reporting can use the path without calling WinRT again.
     private static readonly Lazy<string?> LocalState = new(() =>
         HasIdentity ? Windows.Storage.ApplicationData.Current.LocalFolder.Path : null);
@@ -26,6 +31,8 @@ internal static class PackageInstallation
 
     public static string UpdateDescription()
     {
+        if (HasMsiRegistration)
+            return "可从发布页下载新版 MSI 覆盖安装。";
         if (!HasIdentity)
             return "直接运行版可从发布页下载新版本。";
         try
@@ -41,6 +48,15 @@ internal static class PackageInstallation
         return "当前直接安装了 MSIX。通过发布页的 .appinstaller 安装后，可由 Windows 检查更新。";
     }
 
+    private static bool IsRegisteredMsiExecutable()
+    {
+        var path = new StringBuilder(32768);
+        var length = (uint)path.Capacity;
+        const int installedLocally = 3;
+        return MsiLocateComponentW(MsiExecutableComponent, path, ref length) == installedLocally &&
+            string.Equals(path.ToString(), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool HasPackageIdentity()
     {
         uint length = 0;
@@ -54,6 +70,9 @@ internal static class PackageInstallation
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern int GetCurrentPackageFullName(ref uint nameLength, nint name);
+
+    [DllImport("msi.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int MsiLocateComponentW(string component, StringBuilder path, ref uint length);
 
     [DllImport("shell32.dll", ExactSpelling = true)]
     private static extern int SHGetKnownFolderPath(in Guid id, uint flags, nint token,

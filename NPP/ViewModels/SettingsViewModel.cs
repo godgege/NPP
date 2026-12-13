@@ -52,6 +52,7 @@ public partial class SettingsViewModel : ObservableObject
         if (_updatingStartup || (enable.HasValue && !CanChangeStartup))
             return;
 
+        var canChangeStartup = CanChangeStartup;
         _updatingStartup = true;
         CanChangeStartup = false;
         try
@@ -61,7 +62,7 @@ public partial class SettingsViewModel : ObservableObject
             CanChangeStartup = status is StartupTaskState.Enabled or StartupTaskState.Disabled;
             StartupHelp = status switch
             {
-                null => "安装 MSIX 后可设置登录自启动。",
+                null => "安装版可设置登录自启动。",
                 StartupTaskState.DisabledByUser => "已在 Windows 启动应用设置中关闭，可在那里重新启用。",
                 StartupTaskState.DisabledByPolicy or StartupTaskState.EnabledByPolicy => "此启动项由 Windows 策略管理。",
                 _ => "登录 Windows 后启动 NPP。"
@@ -74,7 +75,8 @@ public partial class SettingsViewModel : ObservableObject
         }
         catch (Exception e)
         {
-            Serilog.Log.Warning(e, "Could not access the package startup task");
+            Serilog.Log.Warning(e, "Could not access Windows login startup");
+            CanChangeStartup = canChangeStartup;
             StartupHelp = "无法访问 Windows 启动项。";
         }
         finally { _updatingStartup = false; }

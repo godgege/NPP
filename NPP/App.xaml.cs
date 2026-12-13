@@ -64,8 +64,8 @@ public partial class App : Application
         if (State.Settings.MinimizeWhenStarted) MainWindow.MinimizeToTray();
         else MainWindow.Activate();
         StartActivationListener();
-        try { await Services.GetRequiredService<StartupRegistrationService>().InitializeAsync(State); }
-        catch (Exception exception) { Log.Warning(exception, "Unable to initialize the package startup task"); }
+        try { await Services.GetRequiredService<StartupRegistrationService>().InitializeAsync(); }
+        catch (Exception exception) { Log.Warning(exception, "Unable to initialize Windows login startup"); }
         try { await MainWindow.RunStartupActionsAsync(); }
         catch (Exception exception)
         {

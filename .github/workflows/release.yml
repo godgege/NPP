@@ -35,30 +35,17 @@ jobs:
           if ($env:RELEASE_VERSION -notmatch '^[vV]?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$') { throw 'Invalid SemVer release tag' }
           .\Tests\BuildChecks\Run.ps1
 
-      - name: Build and sign production MSIX
+      - name: Build the x64 MSI and portable ZIP
         id: build
         shell: pwsh
-        env:
-          NPP_MSIX_PFX_BASE64: ${{ secrets.NPP_MSIX_PFX_BASE64 }}
-          NPP_MSIX_PFX_PASSWORD: ${{ secrets.NPP_MSIX_PFX_PASSWORD }}
-          NPP_MSIX_PUBLISHER: ${{ vars.NPP_MSIX_PUBLISHER }}
-          NPP_MSIX_TIMESTAMP_URL: ${{ vars.NPP_MSIX_TIMESTAMP_URL }}
-        run: |
-          if (!$env:NPP_MSIX_PFX_BASE64 -or !$env:NPP_MSIX_PUBLISHER) { throw 'Configure the release signing certificate and NPP_MSIX_PUBLISHER before publishing.' }
-          $env:NPP_MSIX_PFX_PATH = Join-Path $env:RUNNER_TEMP ('npp-' + [guid]::NewGuid() + '.pfx')
-          try {
-            [IO.File]::WriteAllBytes($env:NPP_MSIX_PFX_PATH, [Convert]::FromBase64String($env:NPP_MSIX_PFX_BASE64))
-            Remove-Item Env:NPP_MSIX_PFX_BASE64
-            .\scripts\build.ps1 -Production -Version $env:RELEASE_VERSION -ReleaseTag $env:RELEASE_VERSION -RepositoryUrl "https://github.com/$env:GITHUB_REPOSITORY"
-          }
-          finally { Remove-Item -LiteralPath $env:NPP_MSIX_PFX_PATH -Force -ErrorAction SilentlyContinue }
+        run: .\scripts\build.ps1 -Production -Version $env:RELEASE_VERSION
 
       - name: Verify package and run tests
         shell: pwsh
         env:
           BUILD_DIR: ${{ steps.build.outputs.output-path }}
         run: |
-          .\Tests\InstallerChecks\Run.ps1 -PackagePath (Join-Path $env:BUILD_DIR 'NPP-x64.msix')
+          .\Tests\InstallerChecks\Verify-Msi.ps1 -PackagePath (Join-Path $env:BUILD_DIR 'NPP-x64.msi')
           foreach ($project in 'ConnectivityChecks','NodeChecks','ModernizationChecks') {
             dotnet run --project "Tests\$project\$project.csproj" -c Release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -73,9 +60,8 @@ jobs:
           $tag = $env:RELEASE_VERSION
           $version = $tag -replace '^[vV]', ''
           $prerelease = ($version -split '\+', 2)[0].Contains('-')
-          $files = @((Get-Item -LiteralPath (Join-Path $env:BUILD_DIR 'NPP-x64.msix')))
+          $files = @((Get-Item -LiteralPath (Join-Path $env:BUILD_DIR 'NPP-x64.msi')))
           $files += Get-Item -LiteralPath (Join-Path $env:BUILD_DIR ("NPP-" + ($version -split '\+', 2)[0] + "-Portable.zip"))
-          if (!$prerelease) { $files += Get-Item -LiteralPath (Join-Path $env:BUILD_DIR 'NPP.appinstaller') }
           $notes = ".github/release-notes/$version.md"
           $body = if (Test-Path -LiteralPath $notes) { Get-Content -Raw -Encoding utf8 -LiteralPath $notes } else { "NPP $version" }
           $body += "`n`n## 校验和`n`n| 文件名 | SHA256 |`n| --- | --- |`n"

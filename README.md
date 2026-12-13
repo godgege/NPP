@@ -8,7 +8,7 @@
 
 ## 快速使用
 
-1. 使用 Windows「应用安装程序」安装 NPP，随后从开始菜单启动。NPP 会请求管理员权限以启用进程分流。
+1. 双击 `NPP-x64.msi`，按 Windows Installer 的提示安装，随后从开始菜单启动。NPP 会请求管理员权限以启用进程分流。
 2. 打开 **代理节点 → v2rayN**，点击 **启动 v2rayN**，客户端启动后导入并选择节点（或在 **应用分流** 页填写外部 SOCKS5 地址，默认 `127.0.0.1:10808`）。
 3. 在 **应用分流** 页勾选目标。分流运行时也可以用 **添加应用** 选择 EXE，然后勾选新增条目。停止分流后可展开条目设置分流目录。
 4. 点击启动分流。托盘图标绿点表示运行中，红点表示已停止。
@@ -19,15 +19,15 @@
 
 地址和端口可在停止分流时直接编辑。启动按钮左侧的闪电按钮可手动检测连通性，也会显示自动检测结果，悬停可查看完整提示。**分流设置 → 应用自启动** 会在打开 NPP 时按已保存的规则开启分流。节点页默认显示 v2rayN 标签，点击 **启动 v2rayN** 时从内置资源准备客户端，或复用用户数据目录里完整的同版本及更新版本。启动后以白色细边框包裹客户端界面，代理连通性由应用分流页的 SOCKS5 检测判断。可在客户端内选择 **退出**，再次启动会复用客户端、节点和订阅。**节点设置 → 应用自启动** 控制 v2rayN 随 NPP 启动，默认关闭。客户端基准版本随 NPP 发布维护。使用外部 SOCKS5 时直接在应用分流页配置即可。
 
-正式构建提供 `NPP.appinstaller` 和 `NPP-x64.msix`。希望由 Windows 自动检查更新时，从发布页下载并打开 `NPP.appinstaller`。直接安装 MSIX 后，可以用更高版本的同身份包覆盖升级。设置、订阅、客户端运行副本和崩溃报告保存在当前用户的包数据目录，更新时保留，在 Windows「已安装的应用」中卸载时随包清理。
+正式构建提供未签名的 `NPP-x64.msi` 和便携 ZIP。更新前先退出 NPP，再双击新版 MSI 覆盖安装。覆盖升级会保留用户数据。从 Windows「已安装的应用」主动卸载会清除当前账户的设置、节点、订阅、日志、客户端缓存，以及旧版数据和指向该安装目录的 NPP 登录启动项。重装后需要重新配置或导入。
 
 便携用户可继续下载单独的 ZIP，解压到自己的目录后运行 `NPP.cmd` 或 `current\NPP.exe`。根目录的 `.portable` 标记让配置和客户端数据保存在该目录内。便携包手动更新。
 
-**从旧 MSI 迁移**：先在旧版关闭开机自启动并退出，再安装并打开 MSIX。首次运行会从旧目录复制已有设置和节点配置。确认节点、订阅、分流规则都在之后，再通过 Windows 卸载旧 MSI，按需选择是否保留它的数据。测试版和正式版有独立的包身份。
+MSI 沿用旧版 MSI 的产品升级标识。已有 MSIX 安装的包数据在该包的 `LocalState` 中，从 MSIX 切换到 MSI 时请先确认需要保留的配置。
 
-MSIX 在包内提供 `nfdriver.sys` 和按需运行的驱动服务。分流使用 NPP 专用的驱动服务名，通过包内路径加载，结束时回收。旧软件在系统目录中安装的共享 `netfilter2` 驱动由原安装方管理。正式分发需要 Windows 信任的代码签名证书。
+安装包内提供 `nfdriver.sys` 和 `NPP.DriverHost.exe`。分流按需加载 NPP 专用驱动，结束时回收。旧软件在系统目录中安装的共享 `netfilter2` 驱动由原安装方管理。
 
-「开机自启动」使用 Windows 管理的包启动项。NPP 主程序仍需管理员权限，启用这个开关不会预先授予权限。在开启 UAC 的账户下，登录启动受提升提示和本机策略限制。
+MSI 版的「开机自启动」使用当前用户的 Windows 登录计划任务。MSIX 版使用 Windows 管理的包启动项。手动启动 NPP 时仍需管理员授权。
 
 **设置 → 通用** 的“关闭窗口时退出”默认开启：未开启应用分流时关闭程序会退出；应用分流已启动或正在启停时，关闭窗口最小化到托盘。关闭此选项后始终最小化到托盘。
 
@@ -35,10 +35,10 @@ MSIX 在包内提供 `nfdriver.sys` 和按需运行的驱动服务。分流使�
 
 使用 Windows x64、.NET 11 SDK 和 Visual Studio 2026 18.12 或更新版本。在 Visual Studio Installer 中选择「使用 C++ 的桌面开发」和「WinUI 应用程序开发」的默认组件。`Redirector` 和 `DriverHost` 随解决方案一起编译，使用 Visual Studio 默认的 MSVC 工具集。
 
-在 Visual Studio 中打开 `NPP.sln`，选择 `Debug | x64` 进行调试。命令行使用以下脚本构建 MSIX。首次完整构建会还原 NuGet 依赖并准备 v2rayN 运行文件。
+在 Visual Studio 中打开 `NPP.sln`，选择 `Debug | x64` 进行调试。命令行使用以下脚本构建 MSI。首次完整构建会还原 NuGet 依赖并准备 v2rayN 运行文件。
 
 ```powershell
-# 构建本地测试包：生成 NPP-x64-dev.msix 和用于验证签名的 NPP-development.cer
+# 构建未签名的 x64 MSI
 .\scripts\build.ps1
 
 # 临时指定发布版本和构建号
@@ -48,9 +48,9 @@ MSIX 在包内提供 `nfdriver.sys` 和按需运行的驱动服务。分流使�
 .\scripts\clean.ps1
 ```
 
-- 开发包使用临时签名。建议在 Windows Sandbox 中验证，将该次构建的公钥证书导入沙盒的「本地计算机 → 受信任人」后安装。构建过程不会向宿主机安装证书。测试升级可使用同一个测试签名证书，或在沙盒中信任两次构建各自的公钥。
-- 正式构建使用 `scripts/build.ps1 -Production`。指定 `-Publisher` 以及当前用户签名证书的 `-CertificateThumbprint`，或通过环境变量 `NPP_MSIX_PFX_PATH` 和 `NPP_MSIX_PFX_PASSWORD` 提供 PFX。发布者必须匹配证书 Subject，后续升级沿用相同包名和发布者。GitHub Release 工作流使用仓库变量 `NPP_MSIX_PUBLISHER` 和机密 `NPP_MSIX_PFX_BASE64`、`NPP_MSIX_PFX_PASSWORD`，正式签名需要目标 Windows 信任的代码签名证书。
-- `dist/启动最新版.cmd` 启动本地构建中的开发 EXE，`/check` 可查看选中路径。验证安装、包身份和更新请打开 MSIX 或 App Installer 安装源。
+- `scripts/build.ps1 -Production` 额外生成便携 ZIP。MSI 使用 Windows Installer 自带的基础界面，显示进度和系统提示。安装时需管理员授权。
+- 可选的 `-PackageType MSIX` 生成签名 MSIX。开发构建附带临时公钥证书。正式 MSIX 构建需要通过 `-CertificateThumbprint` 或 `NPP_MSIX_PFX_PATH` 提供签名证书，且包发布者必须与证书 Subject 一致。
+- `dist/启动最新版.cmd` 启动本地构建中的开发 EXE，`/check` 可查看选中路径。
 - 双击 `NPP-Sandbox.wsb` 启动沙箱。宿主机的 `dist/` 以只读方式共享到沙箱桌面的 `NPP-dist`。
 - **运行测试**：参见 [Tests/README.md](Tests/README.md)。
 
@@ -58,11 +58,11 @@ MSIX 在包内提供 `nfdriver.sys` 和按需运行的驱动服务。分流使�
 
 发布版本使用 `主版本.次版本.补丁版本`，根据交付变化决定。普通编译、调试和测试打包不自动递增发布版本。构建编号用于区分同一发布版本下的产物，不能代替自动更新所需的发布版本递增。
 
-在主程序的 `NPP.csproj` 中维护版本。例如 `<Version>1.1.14+29</Version>` 会让程序显示 `1.1.14（Build 29）`，EXE 的产品版本为 `1.1.14+29`，文件和 MSIX 版本均为 `1.1.14.29`。Windows 比较四段数字，同一包身份的升级必须使用更高的版本号。[版本配置](NPP/NPP.csproj)
+在主程序的 `NPP.csproj` 中维护版本。例如 `<Version>1.1.14+29</Version>` 会让程序显示 `1.1.14（Build 29）`。EXE 文件版本为 `1.1.14.29`，MSI 按前三段 `1.1.14` 比较发行版本。同一发行版本的构建可以覆盖安装。 [版本配置](NPP/NPP.csproj)
 
 同一份仓库配置在其他电脑、Visual Studio 和 CI 中会得到相同的构建号。需要区分同一发布版本下的新产物时，将 XML 中的 `+29` 改为 `+30`。也可以用 `-Version '1.1.14+30'` 或 `-BuildNumber 30` 临时指定构建号。
 
-打包输出到 `dist/1.1.14+29/`，其中 `NPP/` 为自包含发布目录，签名 MSIX 与其并列。已有同名目录时，构建会报错并保留原产物。构建和清理会互斥执行。
+打包输出到 `dist/1.1.14+29/`，其中 `NPP/` 为自包含发布目录，`NPP-x64.msi` 与其并列。已有同名目录时，构建会报错并保留原产物。构建和清理会互斥执行。
 
 | 升级位置 | 判断依据 | 示例 |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ AI 执行发版前必须阅读本节，并依次完成：
 
 ## 配置与数据
 
-设置按 `routing`、`nodes` 分组。MSIX 使用 `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalState\data\settings.json`，开发启动器使用构建目录内的数据。详见 [设置与数据说明](NPP/Configuration/README.md)。
+设置按 `routing`、`nodes` 分组。MSI 版使用 `%LOCALAPPDATA%\NPP\data\settings.json`，开发启动器使用构建目录内的数据。详见 [设置与数据说明](NPP/Configuration/README.md)。
 
 ## License
 

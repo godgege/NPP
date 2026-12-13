@@ -37,16 +37,16 @@ jobs:
         shell: pwsh
         run: .\Tests\BuildChecks\Run.ps1
 
-      - name: Build NPP and sign a development MSIX
+      - name: Build NPP and create the x64 MSI
         id: build
         shell: pwsh
         run: .\scripts\build.ps1
 
-      - name: Verify MSIX contents
+      - name: Verify the unsigned MSI
         shell: pwsh
         env:
           BUILD_DIR: ${{ steps.build.outputs.output-path }}
-        run: .\Tests\InstallerChecks\Run.ps1 -PackagePath (Join-Path $env:BUILD_DIR 'NPP-x64-dev.msix')
+        run: .\Tests\InstallerChecks\Verify-Msi.ps1 -PackagePath (Join-Path $env:BUILD_DIR 'NPP-x64.msi')
 
       - name: Check SOCKS5 connectivity behavior
         shell: pwsh
@@ -76,9 +76,7 @@ jobs:
       - name: Upload NPP build
         uses: actions/upload-artifact@v7
         with:
-          name: NPP-MSIX-development-x64
-          path: |
-            ${{ steps.build.outputs.output-path }}/NPP-x64-dev.msix
-            ${{ steps.build.outputs.output-path }}/NPP-development.cer
+          name: NPP-MSI-x64
+          path: ${{ steps.build.outputs.output-path }}/NPP-x64.msi
           if-no-files-found: error
           retention-days: 7

@@ -8,7 +8,7 @@
 - `InteractionChecks/`：在真实 WinUI 调度线程上检查客户端嵌入窗口，并用模拟发现与分流后端检查统一应用列表、文件精确匹配、目录递归、旧规则保留、运行中浏览和编辑锁定。测试使用临时配置和模拟分流后端。
 - `SandboxChecks/`：仅在 Windows Sandbox 中加载真实驱动，以本地 SOCKS5 和独立测试进程验证透明分流隔离、IPv4/IPv6、TCP/UDP/DNS、子进程、故障恢复和系统网络设置保持不变。运行方式见该目录说明。
 - `BuildChecks/`：从仓库 XML 读取版本、跨电脑复现构建编号、版本覆盖、构建与清理互斥和最新版启动器检查。
-- `InstallerChecks/`：验证 MSIX 的包身份、提权声明、签名和文件内容。实际安装、升级和卸载验证使用 `SandboxChecks/ExerciseInstaller.ps1`。
+- `InstallerChecks/`：验证 MSI 的 x64 架构、Windows Installer 基础界面、升级标识和随包文件。可选 MSIX 的包检查仍可用 `Run.ps1`。
 - `results/`：测试日志、报告和诊断输出，由运行检查时生成，不提交到 Git。
 - `bin/`、`obj/`：编译产物，不提交到 Git。
 
@@ -16,7 +16,7 @@
 
 ```powershell
 .\Tests\BuildChecks\Run.ps1
-.\Tests\InstallerChecks\Run.ps1 -PackagePath <生成的MSIX>
+.\Tests\InstallerChecks\Verify-Msi.ps1 -PackagePath <生成的MSI>
 dotnet run --project Tests\ConnectivityChecks\ConnectivityChecks.csproj -c Release
 dotnet run --project Tests\NodeChecks\NodeChecks.csproj -c Release
 dotnet run --project Tests\ModernizationChecks\ModernizationChecks.csproj -c Release

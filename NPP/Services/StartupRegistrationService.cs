@@ -4,28 +4,50 @@ using Windows.ApplicationModel;
 
 namespace NPP.Services;
 
-public sealed class StartupRegistrationService
+public sealed class StartupRegistrationService(ApplicationState state)
 {
     public const string StartupArgument = "--startup";
     private const string TaskId = "NppStartup";
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
-    // This preference belongs to Windows after first launch, including changes made in Task Manager.
-    public async Task InitializeAsync(ApplicationState state)
+    public async Task InitializeAsync()
     {
-        if (!PackageInstallation.HasIdentity)
-            return;
-
-        var marker = Path.Combine(state.DataDirectory, ".startup-task-initialized");
-        if (File.Exists(marker))
-            return;
-        await ReadOrChangeAsync(state.Settings.RunAtStartup);
-        File.WriteAllText(marker, "1");
+        await _gate.WaitAsync();
+        try
+        {
+            if (PackageInstallation.HasMsiRegistration)
+            {
+                await Task.Run(() => MsiStartupTask.ReadOrChange(state, state.Settings.RunAtStartup));
+                return;
+            }
+            if (!PackageInstallation.HasIdentity)
+                return;
+            // After first launch, Windows owns the packaged startup preference.
+            var marker = Path.Combine(state.DataDirectory, ".startup-task-initialized");
+            if (File.Exists(marker))
+                return;
+            await ReadOrChangePackagedAsync(state.Settings.RunAtStartup);
+            File.WriteAllText(marker, "1");
+        }
+        finally { _gate.Release(); }
     }
 
     public async Task<StartupTaskState?> ReadOrChangeAsync(bool? enable = null)
     {
-        if (!PackageInstallation.HasIdentity)
+        await _gate.WaitAsync();
+        try
+        {
+            if (PackageInstallation.HasIdentity)
+                return await ReadOrChangePackagedAsync(enable);
+            if (PackageInstallation.HasMsiRegistration)
+                return await Task.Run(() => MsiStartupTask.ReadOrChange(state, enable));
             return null;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private static async Task<StartupTaskState> ReadOrChangePackagedAsync(bool? enable)
+    {
         var task = await StartupTask.GetAsync(TaskId);
         if (enable == true && task.State == StartupTaskState.Disabled)
             return await task.RequestEnableAsync();

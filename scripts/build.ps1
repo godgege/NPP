@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Build the self-contained desktop app and a signed x64 MSIX.
+Build the self-contained desktop app and an x64 Windows installer.
 .EXAMPLE
 .\scripts\build.ps1
 .EXAMPLE
@@ -22,6 +22,8 @@ param (
     [string] $Runtime = 'win-x64',
 
     [string] $V2rayNArchivePath = '',
+    [ValidateSet('MSI', 'MSIX')]
+    [string] $PackageType = 'MSI',
     [switch] $Production,
     [string] $Publisher = $env:NPP_MSIX_PUBLISHER,
     [string] $CertificateThumbprint,
@@ -350,6 +352,9 @@ try {
     $nativeProjects = @(
         'NPP.Routing\Native\Redirector\Redirector.vcxproj'
     )
+    if ($PackageType -eq 'MSI') {
+        $nativeProjects += 'scripts\msi\UninstallCleanup.vcxproj'
+    }
 
     foreach ($nativeProject in $nativeProjects) {
         $nativeBuildArguments = @(
@@ -491,15 +496,20 @@ try {
         PublishDirectory = $stagingPath
         OutputDirectory = $outputPath
         Version = $buildInfo.FileVersion
-        DevelopmentCertificate = -not $Production
     }
-    if ($Publisher) { $packParameters.Publisher = $Publisher }
-    if ($CertificateThumbprint) { $packParameters.CertificateThumbprint = $CertificateThumbprint }
-    & (Join-Path $PSScriptRoot 'msix\pack.ps1') @packParameters
+    if ($PackageType -eq 'MSIX') {
+        $packParameters.DevelopmentCertificate = -not $Production
+        if ($Publisher) { $packParameters.Publisher = $Publisher }
+        if ($CertificateThumbprint) { $packParameters.CertificateThumbprint = $CertificateThumbprint }
+        & (Join-Path $PSScriptRoot 'msix\pack.ps1') @packParameters
+    } else {
+        $cleanupDll = Join-Path $PSScriptRoot "msi\bin\$Configuration\NPP.MsiCleanup.dll"
+        & (Join-Path $PSScriptRoot 'msi\pack.ps1') @packParameters -CleanupDll $cleanupDll
+    }
     if ($Production) {
         & (Join-Path $PSScriptRoot 'pack-portable.ps1') -PublishDirectory $stagingPath -OutputPath (Join-Path $outputPath "NPP-$Version-Portable.zip")
     }
-    if ($Production -and !$buildInfo.PackageVersion.Contains('-')) {
+    if ($PackageType -eq 'MSIX' -and $Production -and !$buildInfo.PackageVersion.Contains('-')) {
         if (!$ReleaseTag) { $ReleaseTag = $buildInfo.PackageVersion }
         & (Join-Path $PSScriptRoot 'msix-feed.ps1') -PackagePath (Join-Path $outputPath 'NPP-x64.msix') -RepositoryUrl $RepositoryUrl -ReleaseTag $ReleaseTag
     }
@@ -507,7 +517,7 @@ try {
     # The loose build is for local development. Keep its data with its own build.
     [IO.File]::WriteAllText((Join-Path $outputPath '.portable'), '')
     $latestLauncherPath = Publish-LatestLauncher
-    Write-Host "MSIX build is ready: $outputPath"
+    Write-Host "$PackageType build is ready: $outputPath"
     Write-Host "Launch latest development build: $latestLauncherPath"
 
     if (-Not [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT)) {

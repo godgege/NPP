@@ -195,7 +195,7 @@ try {
             [IO.File]::WriteAllText((Join-Path $programRoot $file), 'fixture')
         }
         if (-not $IncompletePackage) {
-            [IO.File]::WriteAllText((Join-Path $buildRoot 'NPP-x64-dev.msix'), 'fixture')
+            [IO.File]::WriteAllText((Join-Path $buildRoot 'NPP-x64.msi'), 'fixture')
             [IO.File]::WriteAllText((Join-Path $buildRoot '.portable'), '')
         }
         return (Join-Path $programRoot 'NPP.exe')
