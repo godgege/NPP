@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace NPP.Routing;
 
 public sealed class RoutingPreferences
@@ -7,17 +5,20 @@ public sealed class RoutingPreferences
     public bool AutoStart { get; set; } = true;
     public string ProxyHost { get; set; } = "127.0.0.1";
     public string ProxyPort { get; set; } = "10808";
-    // Read the former address override when migrating existing profiles.
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool UseLocalhost { get; set; }
     public RoutingOptions Advanced { get; set; } = new();
     public List<string> ApplicationDirectories { get; set; } = [];
     public Dictionary<string, List<string>> SelectedApplicationIdentities { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> SelectedApplicationExecutableNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, List<string>> ProcessGroups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ApplicationRoutingRule> ApplicationRules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     // Null targets use the source path directly. Legacy directory targets retain their fixed executable list.
     public Dictionary<string, List<string>?> ManualApplicationTargets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, ApplicationLaunchPreferences> ApplicationLaunch { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed record ApplicationRoutingRule
+{
+    public List<string> Directories { get; init; } = [];
+    public List<string> Executables { get; init; } = [];
 }
 
 public sealed record ApplicationLaunchPreferences

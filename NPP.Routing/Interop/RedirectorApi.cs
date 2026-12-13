@@ -18,17 +18,40 @@ internal interface IRedirectorApi
     bool Initialize();
     bool AppendRules(string[] patterns);
     bool RemoveRules(nuint[] indexes);
+    bool SetPathRules(string[] paths, string[] owners, bool live);
     void Shutdown();
     TrafficSnapshot ReadTraffic();
     bool TryReadRuleDownloads(ulong[] values) => false;
 }
 
-internal sealed class RedirectorApi : IRedirectorApi
+internal sealed class RedirectorApi(string applicationDirectory) : IRedirectorApi
 {
     private const string Library = "Redirector.bin";
     private bool _hasRuleDownloads = true;
+    private WindowsRoutingPlatform.DriverLease? _driverLease;
+    private Task _pendingCleanup = Task.CompletedTask;
     public bool Set(RedirectorOption option, string value) => Configure(option, value);
-    public bool Initialize() => InitializeNative();
+    public bool SetPathRules(string[] paths, string[] owners, bool live) =>
+        paths.Length == owners.Length && SetNativePathRules(paths, owners, (nuint)paths.Length, live);
+    public bool Initialize()
+    {
+        _pendingCleanup.GetAwaiter().GetResult();
+        var lease = WindowsRoutingPlatform.OpenDriver(applicationDirectory);
+        try
+        {
+            if (!InitializeNative(WindowsRoutingPlatform.DriverName)) return false;
+            _driverLease = lease;
+            return true;
+        }
+        finally
+        {
+            if (_driverLease is null)
+            {
+                lease.Dispose();
+                _pendingCleanup = lease.Cleanup;
+            }
+        }
+    }
     public bool AppendRules(string[] patterns)
     {
         try { return AppendNativeRules(patterns, (nuint)patterns.Length); }
@@ -47,7 +70,14 @@ internal sealed class RedirectorApi : IRedirectorApi
         }
     }
 
-    public void Shutdown() => ShutdownNative();
+    public void Shutdown()
+    {
+        if (_driverLease is not { } lease) return;
+        ShutdownNative();
+        _driverLease = null;
+        lease.Dispose();
+        _pendingCleanup = lease.Cleanup;
+    }
     public TrafficSnapshot ReadTraffic() => new(GetUpload(), GetDownload());
 
     public bool TryReadRuleDownloads(ulong[] values)
@@ -62,18 +92,12 @@ internal sealed class RedirectorApi : IRedirectorApi
         }
     }
 
-    [DllImport(Library, EntryPoint = "aio_register", CallingConvention = CallingConvention.Cdecl)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool RegisterDriver([MarshalAs(UnmanagedType.LPWStr)] string name);
-    [DllImport(Library, EntryPoint = "aio_unregister", CallingConvention = CallingConvention.Cdecl)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool UnregisterDriver([MarshalAs(UnmanagedType.LPWStr)] string name);
     [DllImport(Library, EntryPoint = "aio_dial", CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Configure(RedirectorOption option, [MarshalAs(UnmanagedType.LPWStr)] string value);
-    [DllImport(Library, EntryPoint = "aio_init", CallingConvention = CallingConvention.Cdecl)]
+    [DllImport(Library, EntryPoint = "aio_initSession", CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool InitializeNative();
+    private static extern bool InitializeNative([MarshalAs(UnmanagedType.LPStr)] string driverName);
     [DllImport(Library, EntryPoint = "aio_appendRules", CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AppendNativeRules(
@@ -81,6 +105,12 @@ internal sealed class RedirectorApi : IRedirectorApi
     [DllImport(Library, EntryPoint = "aio_removeRules", CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RemoveNativeRules([In] nuint[] indexes, nuint count);
+    [DllImport(Library, EntryPoint = "aio_setPathRules", CallingConvention = CallingConvention.Cdecl)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetNativePathRules(
+        [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] paths,
+        [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] owners,
+        nuint count, [MarshalAs(UnmanagedType.Bool)] bool live);
     [DllImport(Library, EntryPoint = "aio_free", CallingConvention = CallingConvention.Cdecl)]
     private static extern void ShutdownNative();
     [DllImport(Library, EntryPoint = "aio_getUP", CallingConvention = CallingConvention.Cdecl)]

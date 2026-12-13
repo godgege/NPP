@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using NPP;
 using NPP.Services;
 using NPP.Configuration;
+using Windows.ApplicationModel;
 
 namespace NPP.ViewModels;
 
@@ -14,51 +15,31 @@ public partial class SettingsViewModel : ObservableObject
     private readonly SettingsStore _settingsStore;
     private readonly StartupRegistrationService _startupRegistration;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
-    private bool _isLoading;
-    private bool _isRollingBack;
+    private bool _updatingStartup;
     private int _saveVersion;
 
-    public VelopackUpdateService UpdateService { get; }
     public string UserDataDirectory => _appState.DataDirectory;
+    public string CurrentVersionText => $"当前版本 {ApplicationVersion.FromAssembly(typeof(App).Assembly).Format()}";
+    public string UpdateDescription => PackageInstallation.UpdateDescription();
 
     public SettingsViewModel(
         ApplicationState appState,
         SettingsStore settingsStore,
-        StartupRegistrationService startupRegistration,
-        VelopackUpdateService updateService)
+        StartupRegistrationService startupRegistration)
     {
         _appState = appState;
         _settingsStore = settingsStore;
         _startupRegistration = startupRegistration;
-        UpdateService = updateService;
-        _isLoading = true;
-        try
-        {
-            LoadSettings();
-        }
-        finally
-        {
-            _isLoading = false;
-        }
-
+        _exitWhenClosed = appState.Settings.ExitWhenClosed;
+        _minimizeWhenStarted = appState.Settings.MinimizeWhenStarted;
     }
 
     // Startup behavior
     [ObservableProperty] private bool _exitWhenClosed;
     [ObservableProperty] private bool _minimizeWhenStarted;
     [ObservableProperty] private bool _runAtStartup;
-    [ObservableProperty] private bool _checkUpdateWhenOpened;
-    [ObservableProperty] private bool _checkBetaUpdate;
-
-    private void LoadSettings()
-    {
-        var s = _appState.Settings;
-        ExitWhenClosed = s.ExitWhenClosed;
-        MinimizeWhenStarted = s.MinimizeWhenStarted;
-        RunAtStartup = s.RunAtStartup;
-        CheckUpdateWhenOpened = s.CheckUpdateWhenOpened;
-        CheckBetaUpdate = s.CheckBetaUpdate;
-    }
+    [ObservableProperty] private bool _canChangeStartup;
+    [ObservableProperty] private string _startupHelp = "登录 Windows 后启动 NPP。";
 
     partial void OnExitWhenClosedChanged(bool value) => ApplySetting(() =>
         _appState.Settings.ExitWhenClosed = value);
@@ -66,69 +47,38 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnMinimizeWhenStartedChanged(bool value) => ApplySetting(() =>
         _appState.Settings.MinimizeWhenStarted = value);
 
-    partial void OnCheckUpdateWhenOpenedChanged(bool value) => ApplySetting(() =>
-        _appState.Settings.CheckUpdateWhenOpened = value);
-
-    partial void OnCheckBetaUpdateChanged(bool value) => ApplySetting(() =>
-        _appState.Settings.CheckBetaUpdate = value);
-
-    partial void OnRunAtStartupChanged(bool value)
+    public async Task RefreshStartupAsync(bool? enable = null)
     {
-        if (_isLoading || _isRollingBack)
+        if (_updatingStartup || (enable.HasValue && !CanChangeStartup))
             return;
 
-        var previousValue = _appState.Settings.RunAtStartup;
+        _updatingStartup = true;
+        CanChangeStartup = false;
         try
         {
-            _startupRegistration.Apply(value);
-            _appState.Settings.RunAtStartup = value;
-            QueuePersist();
+            var status = await _startupRegistration.ReadOrChangeAsync(enable);
+            RunAtStartup = status is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
+            CanChangeStartup = status is StartupTaskState.Enabled or StartupTaskState.Disabled;
+            StartupHelp = status switch
+            {
+                null => "安装 MSIX 后可设置登录自启动。",
+                StartupTaskState.DisabledByUser => "已在 Windows 启动应用设置中关闭，可在那里重新启用。",
+                StartupTaskState.DisabledByPolicy or StartupTaskState.EnabledByPolicy => "此启动项由 Windows 策略管理。",
+                _ => "登录 Windows 后启动 NPP。"
+            };
+            if (enable.HasValue)
+            {
+                _appState.Settings.RunAtStartup = RunAtStartup;
+                QueuePersist();
+            }
         }
         catch (Exception e)
         {
-            Serilog.Log.Error(e, "Failed to update the Windows startup setting");
-            try
-            {
-                _startupRegistration.Apply(previousValue);
-            }
-            catch (Exception rollbackException)
-            {
-                Serilog.Log.Error(rollbackException, "Failed to restore the Windows startup setting");
-            }
-
-            _isRollingBack = true;
-            RunAtStartup = previousValue;
-            _isRollingBack = false;
-            App.MainWindow.ShowNotification($"开机自启动设置失败。{e.Message}", isInfo: false);
+            Serilog.Log.Warning(e, "Could not access the package startup task");
+            StartupHelp = "无法访问 Windows 启动项。";
         }
+        finally { _updatingStartup = false; }
     }
-
-    [RelayCommand]
-    private async Task RunUpdateActionAsync()
-    {
-        switch (UpdateService.Stage)
-        {
-            case AppUpdateStage.Available:
-                await UpdateService.DownloadUpdateAsync();
-                break;
-            case AppUpdateStage.Failed when UpdateService.CanRetryDownload:
-                await UpdateService.DownloadUpdateAsync();
-                break;
-            case AppUpdateStage.ReadyToRestart:
-                await App.MainWindow.ApplyUpdateAndRestartAsync();
-                break;
-            case AppUpdateStage.Checking:
-            case AppUpdateStage.Downloading:
-            case AppUpdateStage.PreparingRestart:
-                break;
-            default:
-                await UpdateService.CheckForUpdatesAsync(CheckBetaUpdate);
-                break;
-        }
-    }
-
-    [RelayCommand]
-    private void CancelUpdate() => UpdateService.CancelDownload();
 
     [RelayCommand]
     private async Task OpenUserDataDirectoryAsync()
@@ -150,9 +100,6 @@ public partial class SettingsViewModel : ObservableObject
 
     private void ApplySetting(Action apply)
     {
-        if (_isLoading || _isRollingBack)
-            return;
-
         apply();
         QueuePersist();
     }
@@ -184,20 +131,6 @@ public partial class SettingsViewModel : ObservableObject
             Serilog.Log.Error(e, "Failed to automatically save settings");
             if (version == Volatile.Read(ref _saveVersion))
             {
-                var persistedValue = _settingsStore.PersistedRunAtStartup;
-                try
-                {
-                    _startupRegistration.Apply(persistedValue);
-                }
-                catch (Exception rollbackException)
-                {
-                    Serilog.Log.Error(rollbackException, "Failed to restore startup registration after a save failure");
-                }
-
-                _isRollingBack = true;
-                RunAtStartup = persistedValue;
-                _appState.Settings.RunAtStartup = persistedValue;
-                _isRollingBack = false;
                 App.MainWindow.ShowNotification($"设置自动保存失败：{e.Message}", isInfo: false);
             }
         }

@@ -63,30 +63,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD dwReason, LPVOID lpReserved)
 }
 
 extern "C" {
-	__declspec(dllexport) BOOL __cdecl aio_register(LPWSTR value)
-	{
-		auto status = nf_registerDriver(ws2s(value).c_str());
-		if (status != NF_STATUS_SUCCESS)
-		{
-			printf("[Redirector][aio_register] nf_registerDriver: %d\n", status);
-			return FALSE;
-		}
-
-		return TRUE;
-	}
-
-	__declspec(dllexport) BOOL __cdecl aio_unregister(LPWSTR value)
-	{
-		auto status = nf_unRegisterDriver(ws2s(value).c_str());
-		if (status != NF_STATUS_SUCCESS)
-		{
-			printf("[Redirector][aio_unregister] nf_unRegisterDriver: %d\n", status);
-			return FALSE;
-		}
-
-		return TRUE;
-	}
-
 	__declspec(dllexport) BOOL __cdecl aio_dial(int name, LPWSTR value)
 	{
 		switch (name)
@@ -140,6 +116,7 @@ extern "C" {
 			tgtPassword = ws2s(value);
 			break;
 		case AIO_CLRNAME:
+			eh_set_path_rules(nullptr, nullptr, 0, false);
 			bypassList.clear();
 			handleList.clear();
 			break;
@@ -172,7 +149,7 @@ extern "C" {
 		return TRUE;
 	}
 
-	__declspec(dllexport) BOOL __cdecl aio_init()
+	__declspec(dllexport) BOOL __cdecl aio_initSession(const char* driverName)
 	{
 		setvbuf(stdout, nullptr, _IONBF, 0);
 		setvbuf(stderr, nullptr, _IONBF, 0);
@@ -192,7 +169,11 @@ extern "C" {
 			return FALSE;
 		}
 
-		if (nf_init("netfilter2", &EventHandler) != NF_STATUS_SUCCESS)
+		// The host owns the session driver; the SDK must not install services or
+		// change machine-wide Teredo and offload settings as part of initialization.
+		nf_setOptions(1, NFF_DISABLE_AUTO_REGISTER | NFF_DISABLE_AUTO_START |
+			NFF_DONT_DISABLE_TEREDO | NFF_DONT_DISABLE_TCP_OFFLOADING);
+		if (nf_init(driverName, &EventHandler) != NF_STATUS_SUCCESS)
 		{
 			puts("[Redirector][aio_init] nf_init != NF_STATUS_SUCCESS");
 			eh_begin_shutdown();
@@ -413,6 +394,12 @@ extern "C" {
 	__declspec(dllexport) BOOL __cdecl aio_appendRules(const wchar_t* const* patterns, size_t count)
 	{
 		return eh_append_rules(patterns, count) ? TRUE : FALSE;
+	}
+
+	__declspec(dllexport) BOOL __cdecl aio_setPathRules(const wchar_t* const* paths,
+		const wchar_t* const* owners, size_t count, BOOL live)
+	{
+		return eh_set_path_rules(paths, owners, count, live != FALSE) ? TRUE : FALSE;
 	}
 
 	__declspec(dllexport) BOOL __cdecl aio_removeRules(const size_t* indexes, size_t count)

@@ -123,6 +123,13 @@ using (var logger = logging.CreateLogger())
     var processLogs = uiLogs.ReadSnapshot(true, false, -1, "示例.exe")!.Entries;
     Check(processLogs.Count == 2 && processLogs[1].Message.Contains("示例.exe → [2001:db8::1]:443"),
         "process details show only relevant events with the executable name and IPv6 destination");
+    logger.Debug("{NativeOutput:l}", @"[Redirector][EventHandler][tcpConnectRequest][22][42][target [::1]:443][match directory] C:\软件\新版本\助手.exe");
+    logger.Debug("{NativeOutput:l}", @"[Redirector][EventHandler][udpCreated][23][43][match inherited] C:\临时\助手.exe");
+    logger.Debug("{NativeOutput:l}", @"[Redirector][EventHandler][tcpConnectRequest][24][44][target 127.0.0.1:80][match exact] C:\共用\助手.exe");
+    var matched = uiLogs.ReadSnapshot(true, false, -1, "助手.exe")!.Entries;
+    Check(matched.Count == 3 && matched[0].Message.Contains("精确 EXE") && matched[1].Message.Contains("子进程继承") &&
+          matched[2].Message.Contains(@"C:\软件\新版本\助手.exe · 目录"),
+        "debug rule details retain the real Unicode path and match source for TCP and UDP");
     logger.Warning("{NativeOutput:l}", @"[Redirector][EventHandler][tcpProxyFailed][19][40][1.2.3.4:443][targetConnect][0x05] C:\Apps\示例.exe");
     Check(uiLogs.ReadSnapshot(false, true, -1, "0x05")!.Entries.Single().Message.Contains("目标端口拒绝连接"),
         "SOCKS5 rejection codes are shown with the associated process and destination");
@@ -227,11 +234,11 @@ await store.LoadAsync();
 Check(!state.Settings.RunAtStartup && !state.Settings.Routing.AutoStart && !state.Settings.Nodes.AutoStart && state.Settings.ExitWhenClosed,
     "startup choices survive the settings schema upgrade");
 Check(state.Settings.Routing.ProxyHost == "127.0.0.2" && state.Settings.Routing.ProxyPort == "10809" &&
-      !state.Settings.Routing.UseLocalhost && !state.Settings.Routing.Advanced.EnableUdp &&
+      !state.Settings.Routing.Advanced.EnableUdp &&
       state.Settings.Routing.Advanced.IncludeChildProcesses && !state.Settings.Routing.Advanced.BypassLan &&
       state.Settings.Routing.Advanced.DnsServer == "8.8.8.8:5353", "proxy and advanced routing options migrate to feature preferences");
 Check(state.Settings.Routing.ApplicationDirectories.Count == 1 &&
-      state.Settings.Routing.ProcessGroups["app|C:\\Applications\\Example"].Single() == "C:\\Applications\\Example\\example.exe",
+      state.Settings.Routing.ApplicationRules["app|C:\\Applications\\Example"].Executables.Single() == "C:\\Applications\\Example\\example.exe",
     "selected applications and full process paths survive the schema upgrade");
 using (var settings = JsonDocument.Parse(File.ReadAllText(store.FileFullName)))
 {
@@ -273,6 +280,50 @@ Check(state.Settings.Routing.ProxyPort == "10809", "corrupt primary settings rec
 File.WriteAllText(store.FileFullName, "{\"schemaVersion\":999}");
 await Reject<NotSupportedException>(() => store.LoadAsync(), "a newer schema is never silently downgraded");
 Check(File.ReadAllText(store.FileFullName) == "{\"schemaVersion\":999}", "unsupported settings remain untouched");
+var upgradeState = new ApplicationState(application, state.ExecutablePath, Path.Combine(root, "data-version"));
+var upgradeStore = new SettingsStore(upgradeState);
+await upgradeStore.LoadAsync();
+Check(upgradeState.Settings.DataVersion == SettingsUpgrade.CurrentDataVersion &&
+      await upgradeStore.TryUpgradeAsync([]) && !File.Exists(upgradeStore.FileFullName + ".bak"),
+    "a new profile starts at the current data version without an extra upgrade write");
+var oldDirectoryFlag = """{"schemaVersion":1,"routing":{"directoryRulesMigrated":true}}""";
+await File.WriteAllTextAsync(upgradeStore.FileFullName, oldDirectoryFlag);
+await upgradeStore.LoadAsync();
+Check(upgradeState.Settings.DataVersion == 1 && await upgradeStore.TryUpgradeAsync([]) &&
+      await File.ReadAllTextAsync(upgradeStore.FileFullName) == oldDirectoryFlag,
+    "a completed development profile is recognized without replaying the directory migration");
+await upgradeStore.SaveOrThrowAsync();
+using (var savedUpgrade = JsonDocument.Parse(await File.ReadAllTextAsync(upgradeStore.FileFullName)))
+    Check(savedUpgrade.RootElement.GetProperty("dataVersion").GetInt32() == 1 &&
+          !savedUpgrade.RootElement.GetProperty("routing").TryGetProperty("directoryRulesMigrated", out _),
+        "normal saves use one data version and retire the feature-specific flag");
+var unversioned = """{"schemaVersion":1,"routing":{"processGroups":{"directory|C:\\Example":["C:\\Example\\old.exe"]},"manualApplicationTargets":{"directory|C:\\Example":null}}}""";
+await File.WriteAllTextAsync(upgradeStore.FileFullName, unversioned);
+await upgradeStore.LoadAsync();
+var upgrades = await Task.WhenAll(upgradeStore.TryUpgradeAsync([]), upgradeStore.TryUpgradeAsync([]));
+Check(upgrades.All(success => success) && upgradeState.Settings.DataVersion == 1 &&
+      upgradeState.Settings.Routing.ApplicationRules[@"directory|C:\Example"].Directories.SequenceEqual([@"C:\Example"]) &&
+      await File.ReadAllTextAsync(upgradeStore.FileFullName + ".bak") == unversioned,
+    "concurrent startup requests upgrade an unversioned profile once and keep its original backup");
+var mixed = """
+    {"schemaVersion":1,"routing":{
+      "manualApplicationTargets":{"directory|C:\\Example":null,"file|C:\\Other.exe":null},
+      "applicationRules":{"directory|C:\\Example":{"executables":["C:\\Example\\chosen.exe"]}},
+      "processGroups":{"DIRECTORY|C:\\EXAMPLE\\":["C:\\Example\\removed.exe"],"file|C:\\Other.exe":["C:\\Other.exe"]}
+    }}
+    """;
+await File.WriteAllTextAsync(upgradeStore.FileFullName, mixed);
+await upgradeStore.LoadAsync();
+await upgradeStore.SaveOrThrowAsync();
+await upgradeStore.LoadAsync();
+Check(await upgradeStore.TryUpgradeAsync([]) &&
+      upgradeState.Settings.Routing.ApplicationRules[@"directory|C:\Example"].Executables.SequenceEqual([@"C:\Example\chosen.exe"]) &&
+      upgradeState.Settings.Routing.ApplicationRules[@"directory|C:\Example"].Directories.Count == 0 &&
+      upgradeState.Settings.Routing.ApplicationRules[@"file|C:\Other.exe"].Executables.SequenceEqual([@"C:\Other.exe"]),
+    "a current rule wins over a stale path list while unrelated legacy groups remain usable");
+var canonical = await File.ReadAllTextAsync(upgradeStore.FileFullName);
+Check(!canonical.Contains("processGroups") && !canonical.Contains("removed.exe") && canonical.Contains("applicationRules"),
+    "successfully upgraded profiles persist only the canonical application rules");
 var incompleteState = new ApplicationState(application, state.ExecutablePath, Path.Combine(root, "missing-schema"));
 var incompleteStore = new SettingsStore(incompleteState);
 Directory.CreateDirectory(Path.GetDirectoryName(incompleteStore.FileFullName)!);
@@ -296,11 +347,11 @@ using (var lockedFile = new FileStream(lockedStore.FileFullName, FileMode.Open, 
 var invalidLanguage = new AppSettings { Language = "not/a-language" };
 invalidLanguage.Normalize();
 Check(invalidLanguage.Language == "System", "invalid imported language tags cannot prevent application startup");
-var oldLocalhostOverride = new AppSettings();
-oldLocalhostOverride.Routing.ProxyHost = "192.0.2.25";
-oldLocalhostOverride.Routing.UseLocalhost = true;
-oldLocalhostOverride.Normalize();
-Check(oldLocalhostOverride.Routing.ProxyHost == "127.0.0.1" && !oldLocalhostOverride.Routing.UseLocalhost,
+await File.WriteAllTextAsync(upgradeStore.FileFullName,
+    """{"schemaVersion":1,"routing":{"proxyHost":"192.0.2.25","useLocalhost":true}}""");
+await upgradeStore.LoadAsync();
+var oldLocalhostOverride = upgradeState.Settings;
+Check(oldLocalhostOverride.Routing.ProxyHost == "127.0.0.1",
     "legacy localhost override migrates to its effective address without retaining the address lock");
 oldLocalhostOverride.Routing.ProxyHost = "192.0.2.25";
 oldLocalhostOverride.Normalize();
@@ -316,8 +367,8 @@ var pendingSave = snapshotStore.SaveOrThrowAsync();
 snapshotState.Settings.RunAtStartup = true;
 await pendingSave;
 using (var savedSnapshot = JsonDocument.Parse(File.ReadAllText(snapshotStore.FileFullName)))
-    Check(snapshotStore.PersistedRunAtStartup == savedSnapshot.RootElement.GetProperty("runAtStartup").GetBoolean(),
-        "startup rollback uses the committed snapshot rather than mutable in-memory settings");
+    Check(!savedSnapshot.RootElement.GetProperty("runAtStartup").GetBoolean(),
+        "saving settings persists the serialized snapshot rather than later in-memory changes");
 
 var portable = Path.Combine(root, "portable");
 Directory.CreateDirectory(Path.Combine(portable, "current"));
@@ -332,6 +383,24 @@ new SessionLogFiles(portableData).DeletePreviousLogs();
 Check(portableData == portable && !File.Exists(Path.Combine(portable, "data", "settings.json")),
     "a portable instance remains isolated from the installed profile");
 Check(!File.Exists(portableLog) && File.Exists(installedLog), "portable startup only cleans logs in its own profile");
+
+var packageState = Path.Combine(root, "Packages", "NPP_test", "LocalState");
+var legacyProfile = Path.Combine(localData, "NPP");
+var legacyGui = Directory.CreateDirectory(Path.Combine(legacyProfile, "clients", "v2rayN", "guiConfigs")).FullName;
+var legacyCore = Directory.CreateDirectory(Path.Combine(legacyProfile, "clients", "v2rayN", "bin")).FullName;
+File.WriteAllText(Path.Combine(legacyGui, "nodes.db"), "saved nodes");
+File.WriteAllText(Path.Combine(legacyCore, "test.exe"), "old runtime");
+var packageData = ApplicationData.Prepare(Path.Combine(portable, "current"), localData, packageState);
+var importedDatabase = Path.Combine(packageData, "clients", "v2rayN", "guiConfigs", "nodes.db");
+Check(packageData == packageState && File.Exists(Path.Combine(packageState, "data", "settings.json")) &&
+      File.ReadAllText(importedDatabase) == "saved nodes" &&
+      !Directory.Exists(Path.Combine(packageState, "clients", "v2rayN", "bin")) &&
+      !Directory.Exists(Path.Combine(packageState, "logging")),
+    "package identity uses LocalState and imports only legacy settings and v2rayN user configuration");
+File.Delete(importedDatabase);
+ApplicationData.Prepare(application, localData, packageState);
+Check(!File.Exists(importedDatabase) && File.ReadAllText(Path.Combine(legacyGui, "nodes.db")) == "saved nodes",
+    "MSIX updates retain package state and never overwrite or remove the legacy profile");
 var blocked = Path.Combine(root, "blocked-data");
 File.WriteAllText(blocked, "not a directory");
 var unwritable = new SettingsStore(new ApplicationState(application, state.ExecutablePath, blocked));
@@ -370,16 +439,8 @@ await partialRouter.StopAsync();
 Check(partialRouter.IsStopped, "a failed cleanup can be retried");
 
 var api = new FakeApi();
-Check(WindowsRoutingPlatform.NeedsDriverInstall(true, false, "1.5.0", "1.5.0"),
-    "an existing driver file with missing service registration remains repairable");
-Check(WindowsRoutingPlatform.NeedsDriverInstall(false, true, "1.5.0", null),
-    "a registered service with a missing driver file is repaired");
-Check(!WindowsRoutingPlatform.NeedsDriverInstall(true, true, "1.5.0", "1.5.1") &&
-      !WindowsRoutingPlatform.NeedsDriverInstall(true, true, "1.5.0", "1.5.0"),
-    "a healthy compatible installed driver is left intact");
-Check(WindowsRoutingPlatform.NeedsDriverInstall(true, true, "1.5.1", "1.5.0") &&
-      WindowsRoutingPlatform.NeedsDriverInstall(true, true, "1.5.1", "2.0.0"),
-    "driver upgrades and incompatible major versions request installation");
+await Reject<FileNotFoundException>(() => WindowsRoutingPlatform.PrepareAsync(application, default),
+    "a missing bundled driver is reported before any machine resources are created");
 var prepared = false;
 var unresolvedNative = new NativeProcessRedirector([application], new FakeApi(),
     _ => { prepared = true; return Task.CompletedTask; },
@@ -397,11 +458,27 @@ Check(api.Values[RedirectorOption.FilterTcp] == "true" && api.Values[RedirectorO
 Check(api.Values[RedirectorOption.FilterLoopback] == "false" && api.Values[RedirectorOption.FilterIcmp] == "false" &&
       api.Values[RedirectorOption.IncludeChildren] == "true" && api.Values[RedirectorOption.FilterLan] == "false",
     "the new backend preserves child-process and LAN routing policy");
-Check(api.Options.First(option => option == RedirectorOption.ClearRules) is RedirectorOption.ClearRules &&
-      api.Options.IndexOf(RedirectorOption.ClearRules) < api.Options.IndexOf(RedirectorOption.AddProcessRule),
-    "previous native rules are cleared before installing the next process rules");
+Check(api.ClearedBeforePaths && api.Paths.SequenceEqual([executable]),
+    "previous native rules are cleared before installing the next literal process rules");
 Check(native.ReadTraffic() == new TrafficSnapshot(10, 20), "traffic counters are available through the new routing API");
 var activeRouter = new ProcessRouter(native);
+var folder = Path.Combine(root, "应用程序 [+]");
+var folderKey = ProcessPathRules.DirectoryKey(folder);
+var compound = new RoutingRequest(request.Proxy, [executable], originalOptions)
+    { DirectoryPaths = [folder, folder.ToUpperInvariant() + "\\"] }.Normalize();
+Check(compound.DirectoryPaths.SequenceEqual([folder]) &&
+      new RoutingRequest(request.Proxy, [], originalOptions) { DirectoryPaths = [folder] }.Normalize().DirectoryPaths.Count == 1,
+    "directory rules normalize trailing separators, ignore case and work without a file snapshot");
+await Reject<ArgumentException>(() => activeRouter.ReplaceRulesAsync(new Dictionary<string, string> { ["relative\\"] = "app" }),
+    "a live update rejects relative directory paths before publication");
+await activeRouter.ReplaceRulesAsync(new Dictionary<string, string> { [executable] = "app", [folderKey] = "app" });
+api.PathResult = false;
+await Reject<InvalidOperationException>(() => activeRouter.ReplaceRulesAsync(new Dictionary<string, string>()),
+    "a rejected full replacement leaves the live session in place");
+Check(native.ReadRuleDownloads().Select(item => item.ExecutablePath).SequenceEqual([executable, folderKey]),
+    "failed replacement keeps counter keys and directory ownership intact");
+api.PathResult = true;
+await activeRouter.ReplaceRulesAsync(new Dictionary<string, string> { [executable] = "app" });
 var addition = Path.Combine(root, "运行中 [2].exe");
 await activeRouter.AddExecutablePathsAsync([executable, addition, addition.ToUpperInvariant()]);
 Check(api.AppendedPatterns.Single().SequenceEqual([ProcessPathRules.ForExecutable(addition)]),
@@ -459,12 +536,14 @@ Check(!Regex.IsMatch(application + "-sibling\\app.exe", ProcessPathRules.ForDire
     "self-bypass rules do not bypass a sibling directory with the same prefix");
 
 // Configuration-only ABI calls do not install a driver or enable interception.
-var realApi = new RedirectorApi();
+var realApi = new RedirectorApi(application);
 try
 {
     Check(realApi.Set(RedirectorOption.ClearRules, string.Empty) &&
           realApi.Set(RedirectorOption.AddProcessRule, processRule) &&
-          realApi.Set(RedirectorOption.AddBypassRule, ProcessPathRules.ForDirectory(application)),
+          realApi.Set(RedirectorOption.AddBypassRule, ProcessPathRules.ForDirectory(application)) &&
+          realApi.SetPathRules([executable, folderKey], ["app", "app"], false) &&
+          !realApi.SetPathRules([executable, "invalid"], ["app", "app"], false),
         "the real C++ configuration ABI accepts escaped Unicode process and directory rules");
 }
 finally { realApi.Set(RedirectorOption.ClearRules, string.Empty); }
@@ -510,6 +589,17 @@ sealed class FakeApi : IRedirectorApi
     public Action? OnInitialize { get; set; }
     public int ShutdownCount { get; private set; }
     public bool Set(RedirectorOption option, string value) { Values[option] = value; Options.Add(option); return true; }
+    public string[] Paths { get; private set; } = [];
+    public bool ClearedBeforePaths { get; private set; }
+    public bool PathResult { get; set; } = true;
+    public bool SetPathRules(string[] paths, string[] owners, bool live)
+    {
+        if (!PathResult) return false;
+        ClearedBeforePaths = Values.ContainsKey(RedirectorOption.ClearRules);
+        Paths = paths;
+        return true;
+    }
+    public bool TryReadRuleDownloads(ulong[] values) => true;
     public bool Initialize() { OnInitialize?.Invoke(); return InitializeResult; }
     public bool AppendRules(string[] patterns)
     {

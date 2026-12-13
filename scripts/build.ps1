@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Build NPP and create installers and update packages.
+Build the self-contained desktop app and a signed x64 MSIX.
 .EXAMPLE
 .\scripts\build.ps1
 .EXAMPLE
@@ -21,14 +21,12 @@ param (
     [ValidateSet('win-x64')]
     [string] $Runtime = 'win-x64',
 
-    [ValidateNotNullOrEmpty()]
-    [string] $Channel = 'stable',
-
-    [string] $PreviousReleaseRepositoryUrl = '',
-
     [string] $V2rayNArchivePath = '',
-
-    [switch] $PreviousReleaseIsPrerelease
+    [switch] $Production,
+    [string] $Publisher = $env:NPP_MSIX_PUBLISHER,
+    [string] $CertificateThumbprint,
+    [string] $ReleaseTag,
+    [string] $RepositoryUrl = 'https://github.com/godgege/NPP'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -318,267 +316,6 @@ function Assert-PackageDirectories {
     Assert-NoRepositoryReparsePoint -Path $packagePath
 }
 
-function Get-MsiPropertyValue {
-    param (
-        [Parameter(Mandatory = $true)]
-        [string]
-        $Path,
-
-        [Parameter(Mandatory = $true)]
-        [string]
-        $Name
-    )
-
-    $installer = $null
-    $database = $null
-    $view = $null
-    $record = $null
-
-    try {
-        $installer = New-Object -ComObject WindowsInstaller.Installer
-        $database = $installer.GetType().InvokeMember(
-            'OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
-        $query = "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$Name'"
-        $view = $database.GetType().InvokeMember(
-            'OpenView', 'InvokeMethod', $null, $database, @($query))
-        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
-        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-        if ($null -eq $record) {
-            return $null
-        }
-
-        return $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
-    }
-    finally {
-        foreach ($comObject in @($record, $view, $database, $installer)) {
-            if ($null -ne $comObject -and [Runtime.InteropServices.Marshal]::IsComObject($comObject)) {
-                [Runtime.InteropServices.Marshal]::FinalReleaseComObject($comObject) | Out-Null
-            }
-        }
-    }
-}
-
-function Set-MsiPropertyValue {
-    param (
-        [Parameter(Mandatory = $true)]
-        [string]$Path,
-        [Parameter(Mandatory = $true)]
-        [string]$Name,
-        [Parameter(Mandatory = $true)]
-        [string]$Value
-    )
-
-    $installer = $database = $view = $record = $null
-    try {
-        $installer = New-Object -ComObject WindowsInstaller.Installer
-        $database = $installer.GetType().InvokeMember(
-            'OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 1)) # Transacted
-        $view = $database.GetType().InvokeMember(
-            'OpenView', 'InvokeMethod', $null, $database, @('SELECT `Property`, `Value` FROM `Property`'))
-        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
-        $record = $installer.GetType().InvokeMember('CreateRecord', 'InvokeMethod', $null, $installer, @(2))
-        $record.GetType().InvokeMember('StringData', 'SetProperty', $null, $record, @(1, $Name)) | Out-Null
-        $record.GetType().InvokeMember('StringData', 'SetProperty', $null, $record, @(2, $Value)) | Out-Null
-        $view.GetType().InvokeMember('Modify', 'InvokeMethod', $null, $view, @(3, $record)) | Out-Null # Assign
-        $database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null) | Out-Null
-    }
-    finally {
-        foreach ($comObject in @($record, $view, $database, $installer)) {
-            if ($null -ne $comObject -and [Runtime.InteropServices.Marshal]::IsComObject($comObject)) {
-                [Runtime.InteropServices.Marshal]::FinalReleaseComObject($comObject) | Out-Null
-            }
-        }
-    }
-}
-
-function Set-MsiMachineInstallPolicy {
-    param ([Parameter(Mandatory = $true)][string] $Path)
-
-    $installer = $database = $null
-    try {
-        $installer = New-Object -ComObject WindowsInstaller.Installer
-        $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 1))
-
-        function Read-PolicyField([string] $Query) {
-            $policyView = $policyRecord = $null
-            try {
-                $policyView = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($Query))
-                $policyView.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $policyView, $null) | Out-Null
-                $policyRecord = $policyView.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $policyView, $null)
-                if ($null -eq $policyRecord) { return $null }
-                return $policyRecord.GetType().InvokeMember('StringData', 'GetProperty', $null, $policyRecord, 1)
-            }
-            finally {
-                foreach ($policyObject in @($policyRecord, $policyView)) {
-                    if ($null -ne $policyObject -and [Runtime.InteropServices.Marshal]::IsComObject($policyObject)) {
-                        [Runtime.InteropServices.Marshal]::FinalReleaseComObject($policyObject) | Out-Null
-                    }
-                }
-            }
-        }
-
-        function Write-PolicyQuery([string] $Query) {
-            $policyView = $null
-            try {
-                $policyView = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($Query))
-                $policyView.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $policyView, $null) | Out-Null
-            }
-            catch { throw [InvalidOperationException]::new("MSI statement failed: $Query", $_.Exception) }
-            finally {
-                if ($null -ne $policyView -and [Runtime.InteropServices.Marshal]::IsComObject($policyView)) {
-                    [Runtime.InteropServices.Marshal]::FinalReleaseComObject($policyView) | Out-Null
-                }
-            }
-        }
-
-        function Add-MsiUninstallDialog {
-            $directUninstall = 'Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND NOT RESUME AND UILevel = 5'
-            $uninstallCommand = Read-PolicyField 'SELECT `Value` FROM `Registry` WHERE `Component_`=''ArpRegistration'' AND `Name`=''UninstallString'''
-            if ($uninstallCommand -eq 'msiexec.exe /x [ProductCode]') {
-                # Windows Installer defaults /x to basic UI. Request full UI from Installed Apps.
-                Write-PolicyQuery 'UPDATE `Registry` SET `Value`=''msiexec.exe /x [ProductCode] /qf'' WHERE `Component_`=''ArpRegistration'' AND `Name`=''UninstallString'''
-            }
-            elseif ($uninstallCommand -ne 'msiexec.exe /x [ProductCode] /qf') {
-                throw 'Unsupported MSI template: the registered uninstall command has changed.'
-            }
-
-            $secureProperties = Read-PolicyField 'SELECT `Value` FROM `Property` WHERE `Property`=''SecureCustomProperties'''
-            if ($secureProperties -notmatch '^[A-Za-z0-9_;]+$') { throw 'Unsupported MSI secure property table.' }
-            if (($secureProperties -split ';') -notcontains 'NPP_KEEP_DATA') {
-                Write-PolicyQuery "UPDATE ``Property`` SET ``Value``='$secureProperties;NPP_KEEP_DATA' WHERE ``Property``='SecureCustomProperties'"
-            }
-
-            if ($null -ne (Read-PolicyField 'SELECT `Dialog` FROM `Dialog` WHERE `Dialog`=''NppUninstallDlg''')) { return }
-
-            # Velopack's registered /x command enters the UI sequence directly. Maintenance mode reaches
-            # the same dialog through its Remove button. Both continue through standard MSI execution.
-            $maintenanceEntry = Read-PolicyField 'SELECT `Argument` FROM `ControlEvent` WHERE `Dialog_`=''MaintenanceTypeDlg'' AND `Control_`=''RemoveButton'' AND `Event`=''NewDialog'''
-            $executeSequence = Read-PolicyField 'SELECT `Sequence` FROM `InstallUISequence` WHERE `Action`=''ExecuteAction'''
-            $occupiedSlot = Read-PolicyField 'SELECT `Action` FROM `InstallUISequence` WHERE `Sequence`=1295'
-            if ($maintenanceEntry -ne 'VerifyReadyDlg' -or $executeSequence -ne '1300' -or $null -ne $occupiedSlot) {
-                throw 'Unsupported MSI template: the uninstall dialog entry points have changed.'
-            }
-
-            # The stock WiX UI font does not render CJK text in these native controls.
-            Write-PolicyQuery 'INSERT INTO `TextStyle` (`TextStyle`, `FaceName`, `Size`) VALUES (''NppUninstallFont'', ''Microsoft YaHei UI'', 9)'
-            Write-PolicyQuery 'INSERT INTO `Dialog` (`Dialog`, `HCentering`, `VCentering`, `Width`, `Height`, `Attributes`, `Title`, `Control_First`, `Control_Default`, `Control_Cancel`) VALUES (''NppUninstallDlg'', 50, 50, 300, 122, 3, ''卸载 [ProductName]'', ''KeepData'', ''Cancel'', ''Cancel'')'
-            Write-PolicyQuery 'INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`) VALUES (''NppUninstallDlg'', ''Explanation'', ''Text'', 16, 13, 268, 28, 3, ''{\NppUninstallFont}卸载默认会删除当前用户的配置、节点、订阅、日志和客户端缓存。'')'
-            Write-PolicyQuery 'INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Property`, `Text`, `Control_Next`) VALUES (''NppUninstallDlg'', ''KeepData'', ''CheckBox'', 16, 47, 268, 20, 3, ''NPP_KEEP_DATA'', ''{\NppUninstallFont}保留用户数据'', ''Remove'')'
-            Write-PolicyQuery 'INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`) VALUES (''NppUninstallDlg'', ''Remove'', ''PushButton'', 168, 88, 54, 17, 3, ''{\NppUninstallFont}卸载'', ''Cancel'')'
-            Write-PolicyQuery 'INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`) VALUES (''NppUninstallDlg'', ''Cancel'', ''PushButton'', 230, 88, 54, 17, 3, ''{\NppUninstallFont}取消'', ''KeepData'')'
-            Write-PolicyQuery 'INSERT INTO `CheckBox` (`Property`, `Value`) VALUES (''NPP_KEEP_DATA'', ''1'')'
-            Write-PolicyQuery 'INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES (''NppUninstallDlg'', ''Remove'', ''[WixUI_InstallMode]'', ''Remove'', ''1'', 1)'
-            Write-PolicyQuery 'INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES (''NppUninstallDlg'', ''Remove'', ''Remove'', ''All'', ''1'', 2)'
-            Write-PolicyQuery 'INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES (''NppUninstallDlg'', ''Remove'', ''EndDialog'', ''Return'', ''1'', 3)'
-            Write-PolicyQuery 'INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES (''NppUninstallDlg'', ''Cancel'', ''EndDialog'', ''Exit'', ''1'', 1)'
-            # Argument is part of the ControlEvent key, so replace this row rather than updating it.
-            Write-PolicyQuery 'DELETE FROM `ControlEvent` WHERE `Dialog_`=''MaintenanceTypeDlg'' AND `Control_`=''RemoveButton'' AND `Event`=''NewDialog'' AND `Argument`=''VerifyReadyDlg'''
-            Write-PolicyQuery 'INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES (''MaintenanceTypeDlg'', ''RemoveButton'', ''NewDialog'', ''NppUninstallDlg'', ''1'', 1)'
-            Write-PolicyQuery "INSERT INTO ``InstallUISequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('NppUninstallDlg', '$directUninstall', 1295)"
-
-            foreach ($dialogName in @('ResumeDlg', 'MaintenanceWelcomeDlg')) {
-                $originalCondition = Read-PolicyField "SELECT ``Condition`` FROM ``InstallUISequence`` WHERE ``Action``='$dialogName'"
-                if ([string]::IsNullOrWhiteSpace($originalCondition)) { throw "Unsupported MSI template: $dialogName is missing." }
-                Write-PolicyQuery "UPDATE ``InstallUISequence`` SET ``Condition``='($originalCondition) AND NOT ($directUninstall)' WHERE ``Action``='$dialogName'"
-            }
-        }
-
-        $installParent = Read-PolicyField 'SELECT `Directory_Parent` FROM `Directory` WHERE `Directory`=''INSTALLFOLDER'''
-        $cleanupTarget = Read-PolicyField 'SELECT `Target` FROM `CustomAction` WHERE `Action`=''SetRustCleanupData'''
-        if ($installParent -notin @('TARGETDIR', 'ProgramFiles64Folder') -or
-            $cleanupTarget -notin @('[INSTALLFOLDER]"[RustAppId]"[TempFolder]', '[INSTALLFOLDER]')) {
-            throw 'Unsupported MSI template: install-directory or uninstall-cleanup policy has changed.'
-        }
-
-        if ($installParent -eq 'TARGETDIR') {
-            if ($null -eq (Read-PolicyField 'SELECT `Directory` FROM `Directory` WHERE `Directory`=''ProgramFiles64Folder''')) {
-                Write-PolicyQuery 'INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES (''ProgramFiles64Folder'', ''TARGETDIR'', ''.'')'
-            }
-            Write-PolicyQuery 'UPDATE `Directory` SET `Directory_Parent`=''ProgramFiles64Folder'' WHERE `Directory`=''INSTALLFOLDER'''
-        }
-        if ($cleanupTarget -ne '[INSTALLFOLDER]') {
-            # Program files are cleaned separately from the uninstalling user's data.
-            Write-PolicyQuery 'UPDATE `CustomAction` SET `Target`=''[INSTALLFOLDER]'' WHERE `Action`=''SetRustCleanupData'''
-        }
-
-        # Velopack's cleanup entry point takes a directory as its first argument.
-        # Use the MSI-resolved profile path and run as that user at commit, only on standalone uninstall.
-        $previousCleanupCondition = 'Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND LocalAppDataFolder'
-        $cleanupCondition = $previousCleanupCondition + ' AND NPP_KEEP_DATA <> "1"'
-        if ($null -eq (Read-PolicyField 'SELECT `Action` FROM `CustomAction` WHERE `Action`=''SetNppUserCleanupData''')) {
-            $initializeSequence = [int](Read-PolicyField 'SELECT `Sequence` FROM `InstallExecuteSequence` WHERE `Action`=''InstallInitialize''')
-            $finalizeSequence = [int](Read-PolicyField 'SELECT `Sequence` FROM `InstallExecuteSequence` WHERE `Action`=''InstallFinalize''')
-            $occupiedSlot = Read-PolicyField 'SELECT `Action` FROM `InstallExecuteSequence` WHERE `Sequence`=6598 OR `Sequence`=6599'
-            if ($initializeSequence -le 0 -or $initializeSequence -ge 6598 -or $finalizeSequence -le 6599 -or $null -ne $occupiedSlot) {
-                throw 'Unsupported MSI template: no reserved sequence slots for user-data cleanup.'
-            }
-            # 51 sets a property. 1601 calls a binary DLL in the impersonated commit script and ignores cleanup errors.
-            Write-PolicyQuery 'INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES (''SetNppUserCleanupData'', 51, ''NppUserCleanup'', ''[LocalAppDataFolder]NPP'')'
-            Write-PolicyQuery 'INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES (''NppUserCleanup'', 1601, ''RustDll'', ''CleanupDeferred'')'
-            Write-PolicyQuery "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('SetNppUserCleanupData', '$cleanupCondition', 6598)"
-            Write-PolicyQuery "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('NppUserCleanup', '$cleanupCondition', 6599)"
-        }
-        else {
-            Write-PolicyQuery "UPDATE ``InstallExecuteSequence`` SET ``Condition``='$cleanupCondition' WHERE (``Action``='SetNppUserCleanupData' OR ``Action``='NppUserCleanup') AND ``Condition``='$previousCleanupCondition'"
-        }
-
-        $cleanupSetter = Read-PolicyField 'SELECT `Target` FROM `CustomAction` WHERE `Action`=''SetNppUserCleanupData'' AND `Type`=51 AND `Source`=''NppUserCleanup'''
-        $cleanupEntry = Read-PolicyField 'SELECT `Target` FROM `CustomAction` WHERE `Action`=''NppUserCleanup'' AND `Type`=1601 AND `Source`=''RustDll'''
-        $setterCondition = Read-PolicyField 'SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`=''SetNppUserCleanupData'' AND `Sequence`=6598'
-        $actionCondition = Read-PolicyField 'SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`=''NppUserCleanup'' AND `Sequence`=6599'
-        if ($cleanupSetter -ne '[LocalAppDataFolder]NPP' -or $cleanupEntry -ne 'CleanupDeferred' -or
-            $setterCondition -cne $cleanupCondition -or $actionCondition -cne $cleanupCondition) {
-            throw 'MSI verification failed: standalone uninstall cleanup was not applied.'
-        }
-
-        Add-MsiUninstallDialog
-        $database.GetType().InvokeMember('Commit', 'InvokeMethod', $null, $database, $null) | Out-Null
-        return [pscustomobject]@{
-            InstallFolderParent = Read-PolicyField 'SELECT `Directory_Parent` FROM `Directory` WHERE `Directory`=''INSTALLFOLDER'''
-            CleanupArguments = Read-PolicyField 'SELECT `Target` FROM `CustomAction` WHERE `Action`=''SetRustCleanupData'''
-        }
-    }
-    finally {
-        foreach ($policyObject in @($database, $installer)) {
-            if ($null -ne $policyObject -and [Runtime.InteropServices.Marshal]::IsComObject($policyObject)) {
-                [Runtime.InteropServices.Marshal]::FinalReleaseComObject($policyObject) | Out-Null
-            }
-        }
-    }
-}
-
-function Remove-FileWithRetry {
-    param (
-        [Parameter(Mandatory = $true)]
-        [string]
-        $Path,
-
-        [Parameter()]
-        [ValidateRange(1, 60)]
-        [int]
-        $Attempts = 20,
-
-        [Parameter()]
-        [ValidateRange(1, 5000)]
-        [int]
-        $DelayMilliseconds = 500
-    )
-
-    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
-        try {
-            Remove-Item -Force -LiteralPath $Path
-            return
-        }
-        catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-            if ($attempt -eq $Attempts) {
-                throw
-            }
-
-            Start-Sleep -Milliseconds $DelayMilliseconds
-        }
-    }
-}
-
 $buildLease = $null
 if (-not [string]::IsNullOrWhiteSpace($V2rayNArchivePath)) {
     $V2rayNArchivePath = (Resolve-Path -LiteralPath $V2rayNArchivePath).ProviderPath
@@ -689,7 +426,6 @@ try {
         (Join-Path $stagingPath 'hostpolicy.dll'),
         (Join-Path $stagingPath 'coreclr.dll'),
         (Join-Path $stagingPath 'System.Private.CoreLib.dll'),
-        (Join-Path $stagingPath 'Velopack.dll'),
         (Join-Path $stagingPath 'Assets\NPP.ico'),
         (Join-Path $stagingPath 'Assets\NPP.svg'),
         (Join-Path $stagingPath 'Redirector.bin'),
@@ -750,114 +486,28 @@ try {
     Write-Host "NPP.exe product version: $publishedVersion"
     Write-Host 'NPP.exe execution level: requireAdministrator'
 
-    dotnet tool restore
-    if ($LASTEXITCODE -ne 0) {
-        throw "Restoring the Velopack tool failed with exit code $LASTEXITCODE."
+    $packParameters = @{
+        PublishDirectory = $stagingPath
+        OutputDirectory = $outputPath
+        Version = $buildInfo.FileVersion
+        DevelopmentCertificate = -not $Production
+    }
+    if ($Publisher) { $packParameters.Publisher = $Publisher }
+    if ($CertificateThumbprint) { $packParameters.CertificateThumbprint = $CertificateThumbprint }
+    & (Join-Path $PSScriptRoot 'msix\pack.ps1') @packParameters
+    if ($Production) {
+        & (Join-Path $PSScriptRoot 'pack-portable.ps1') -PublishDirectory $stagingPath -OutputPath (Join-Path $outputPath "NPP-$Version-Portable.zip")
+    }
+    if ($Production -and !$buildInfo.PackageVersion.Contains('-')) {
+        if (!$ReleaseTag) { $ReleaseTag = $buildInfo.PackageVersion }
+        & (Join-Path $PSScriptRoot 'msix-feed.ps1') -PackagePath (Join-Path $outputPath 'NPP-x64.msix') -RepositoryUrl $RepositoryUrl -ReleaseTag $ReleaseTag
     }
 
-    if (-Not [string]::IsNullOrWhiteSpace($PreviousReleaseRepositoryUrl)) {
-        $downloadArguments = @(
-            'tool', 'run', 'vpk', '--', 'download', 'github',
-            '--repoUrl', $PreviousReleaseRepositoryUrl,
-            '--outputDir', $outputPath,
-            '--channel', $Channel
-        )
-        if ($PreviousReleaseIsPrerelease) {
-            $downloadArguments += @('--pre', 'true')
-        }
-
-        & dotnet @downloadArguments
-        if ($LASTEXITCODE -ne 0) {
-            throw "Downloading the previous Velopack release failed with exit code $LASTEXITCODE."
-        }
-    }
-
-    $velopackArguments = @(
-        'tool', 'run', 'vpk', '--', 'pack',
-        '--packId', 'NPP',
-        '--packVersion', $Version,
-        '--packDir', $stagingPath,
-        '--mainExe', 'NPP.exe',
-        '--packTitle', 'NPP',
-        '--packAuthors', 'NPP',
-        '--runtime', $Runtime,
-        '--channel', $Channel,
-        '--icon', $iconPath,
-        '--outputDir', $outputPath,
-        '--msi', 'true',
-        '--instLocation', 'PerMachine'
-    )
-    & dotnet @velopackArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Velopack packaging failed with exit code $LASTEXITCODE."
-    }
-
-    $machineInstallers = @(Get-ChildItem -LiteralPath $outputPath -Filter '*.msi' -File)
-    if ($machineInstallers.Count -ne 1) {
-        throw "Expected exactly one per-machine MSI installer, but found $($machineInstallers.Count)."
-    }
-
-    $allUsers = Get-MsiPropertyValue -Path $machineInstallers[0].FullName -Name 'ALLUSERS'
-    if ($allUsers -ne '1') {
-        throw "MSI verification failed: expected ALLUSERS=1, found '$allUsers'."
-    }
-
-    # Windows Installer can plan to keep a newer DLL, then remove it with the old product.
-    # Force installation of the complete, self-contained runtime shipped by this package.
-    Set-MsiPropertyValue -Path $machineInstallers[0].FullName -Name 'REINSTALLMODE' -Value 'amus'
-    if ((Get-MsiPropertyValue -Path $machineInstallers[0].FullName -Name 'REINSTALLMODE') -ne 'amus') {
-        throw 'MSI verification failed: REINSTALLMODE must force file replacement.'
-    }
-    $machinePolicy = Set-MsiMachineInstallPolicy -Path $machineInstallers[0].FullName
-    if ($machinePolicy.InstallFolderParent -ne 'ProgramFiles64Folder' -or $machinePolicy.CleanupArguments -ne '[INSTALLFOLDER]') {
-        throw 'MSI verification failed: machine install location or program cleanup policy was not applied.'
-    }
-
-    $perUserInstallers = @(Get-ChildItem -LiteralPath $outputPath -Filter '*-Setup.exe' -File)
-    foreach ($perUserInstaller in $perUserInstallers) {
-        Remove-FileWithRetry -Path $perUserInstaller.FullName
-    }
-
-    $assetManifestPath = Join-Path $outputPath "assets.$Channel.json"
-    if (-Not (Test-Path -LiteralPath $assetManifestPath -PathType Leaf)) {
-        throw "Velopack asset manifest not found: $assetManifestPath"
-    }
-
-    $publishedAssets = @(Get-Content -Raw -LiteralPath $assetManifestPath | ConvertFrom-Json)
-    $administratorAssets = @($publishedAssets | Where-Object { $_.Type -ne 'Installer' })
-    $installerAssets = @($administratorAssets | Where-Object { $_.Type -eq 'Msi' })
-    $machineInstaller = $machineInstallers[0]
-    if ($installerAssets.Count -ne 1 -or $installerAssets[0].RelativeFileName -ne $machineInstaller.Name) {
-        throw 'Velopack asset manifest does not match the administrator MSI.'
-    }
-
-    $versionedInstallerName = "NPP-$Version.msi"
-    if ($machineInstaller.Name -ne $versionedInstallerName) {
-        Rename-Item -LiteralPath $machineInstaller.FullName -NewName $versionedInstallerName
-    }
-    $installerAssets[0].RelativeFileName = $versionedInstallerName
-
-    $portableAssets = @($administratorAssets | Where-Object { $_.Type -eq 'Portable' })
-    if ($portableAssets.Count -ne 1) {
-        throw "Expected exactly one portable ZIP asset, but found $($portableAssets.Count)."
-    }
-
-    $portablePackage = Get-Item -LiteralPath (Join-Path $outputPath $portableAssets[0].RelativeFileName)
-    $versionedPortableName = "NPP-$Version-Portable.zip"
-    if ($portablePackage.Name -ne $versionedPortableName) {
-        Rename-Item -LiteralPath $portablePackage.FullName -NewName $versionedPortableName
-    }
-    $portableAssets[0].RelativeFileName = $versionedPortableName
-
-    ConvertTo-Json -InputObject $administratorAssets -Compress |
-        Set-Content -NoNewline -Encoding UTF8 -LiteralPath $assetManifestPath
-
+    # The loose build is for local development. Keep its data with its own build.
+    [IO.File]::WriteAllText((Join-Path $outputPath '.portable'), '')
     $latestLauncherPath = Publish-LatestLauncher
-
-    Write-Host "Velopack package is ready: $outputPath"
-    Write-Host "Administrator installer (ALLUSERS=1): $(Join-Path $outputPath $versionedInstallerName)"
-    Write-Host "Portable ZIP: $(Join-Path $outputPath $versionedPortableName)"
-    Write-Host "Launch latest complete build: $latestLauncherPath"
+    Write-Host "MSIX build is ready: $outputPath"
+    Write-Host "Launch latest development build: $latestLauncherPath"
 
     if (-Not [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT)) {
         Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "output-path=$outputPath" -Encoding utf8

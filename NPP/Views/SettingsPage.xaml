@@ -26,13 +26,6 @@
                     <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#5546CC" />
                     <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#4B3DB9" />
 
-                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#5546CC" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#6556D9" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#4B3DB9" />
-                    <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
-                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
-                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
-                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#5F6D80" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="SettingsPageBackgroundBrush" Color="#11151C" />
@@ -51,13 +44,6 @@
                     <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#8377EF" />
                     <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#6556D9" />
 
-                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#6556D9" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#6A5AE0" />
-                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#5546CC" />
-                    <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
-                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
-                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
-                    <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#A6B1C1" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -110,18 +96,6 @@
                 <Setter Property="HorizontalAlignment" Value="Right" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="UseSystemFocusVisuals" Value="True" />
-            </Style>
-
-            <Style x:Key="SettingsPrimaryActionButtonStyle"
-                   TargetType="Button"
-                   BasedOn="{StaticResource AccentButtonStyle}">
-                <Setter Property="MinWidth" Value="82" />
-                <Setter Property="Height" Value="34" />
-                <Setter Property="Padding" Value="14,0" />
-                <Setter Property="CornerRadius" Value="7" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
             </Style>
 
             <Style x:Key="SettingsSecondaryActionButtonStyle" TargetType="Button">
@@ -227,14 +201,19 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{StaticResource WindowsAutoStartLabel}"
-                                           Style="{StaticResource SettingsOptionLabelStyle}" />
+                                <StackPanel VerticalAlignment="Center" Spacing="3">
+                                    <TextBlock Text="{StaticResource WindowsAutoStartLabel}"
+                                               Style="{StaticResource SettingsOptionLabelStyle}" />
+                                    <TextBlock Text="{x:Bind ViewModel.StartupHelp, Mode=OneWay}"
+                                               TextWrapping="Wrap" Style="{StaticResource SettingsCaptionStyle}" />
+                                </StackPanel>
                                 <ToggleSwitch Grid.Column="1"
                                               AutomationProperties.Name="{StaticResource WindowsAutoStartLabel}"
-                                              AutomationProperties.HelpText="登录 Windows 后启动 NPP。"
-                                              ToolTipService.ToolTip="登录 Windows 后启动 NPP。"
+                                              AutomationProperties.HelpText="{x:Bind ViewModel.StartupHelp, Mode=OneWay}"
+                                              IsEnabled="{x:Bind ViewModel.CanChangeStartup, Mode=OneWay}"
                                               Style="{StaticResource SettingsToggleStyle}"
-                                              IsOn="{x:Bind ViewModel.RunAtStartup, Mode=TwoWay}" />
+                                              IsOn="{x:Bind ViewModel.RunAtStartup, Mode=OneWay}"
+                                              Toggled="RunAtStartup_Toggled" />
                             </Grid>
                         </Border>
 
@@ -273,8 +252,6 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <Border Grid.Row="0" Style="{StaticResource SettingsCardHeaderStyle}">
@@ -298,85 +275,24 @@
                                                    Style="{StaticResource SettingsCardTitleStyle}" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="1"
-                                               Text="{x:Bind ViewModel.UpdateService.CurrentVersionText, Mode=OneWay}"
+                                               Text="{x:Bind ViewModel.CurrentVersionText}"
                                                VerticalAlignment="Center"
                                                Style="{StaticResource SettingsCaptionStyle}" />
                                 </Grid>
                             </Border>
 
-                            <Border Grid.Row="1" Style="{StaticResource SettingsOptionRowStyle}">
+                            <Border Grid.Row="1" Style="{StaticResource SettingsOptionRowStyle}" BorderThickness="0">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="打开时检查更新"
-                                               Style="{StaticResource SettingsOptionLabelStyle}" />
-                                    <ToggleSwitch Grid.Column="1"
-                                                  AutomationProperties.Name="打开时检查更新"
-                                                  Style="{StaticResource SettingsToggleStyle}"
-                                                  IsOn="{x:Bind ViewModel.CheckUpdateWhenOpened, Mode=TwoWay}" />
-                                </Grid>
-                            </Border>
-
-                            <Border Grid.Row="2"
-                                    Style="{StaticResource SettingsOptionRowStyle}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="检查测试版更新"
-                                               Style="{StaticResource SettingsOptionLabelStyle}" />
-                                    <ToggleSwitch Grid.Column="1"
-                                                  AutomationProperties.Name="检查测试版更新"
-                                                  Style="{StaticResource SettingsToggleStyle}"
-                                                  IsOn="{x:Bind ViewModel.CheckBetaUpdate, Mode=TwoWay}" />
-                                </Grid>
-                            </Border>
-
-                            <Border Grid.Row="3"
-                                    MinHeight="72"
-                                    Padding="14,10"
-                                    Style="{StaticResource SettingsOptionRowStyle}"
-                                    BorderThickness="0">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel VerticalAlignment="Center" Spacing="7">
-                                        <TextBlock Text="{x:Bind ViewModel.UpdateService.StatusText, Mode=OneWay}"
-                                                   MaxLines="2"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   TextWrapping="Wrap"
-                                                   AutomationProperties.LiveSetting="Polite"
-                                                   Style="{StaticResource SettingsCaptionStyle}" />
-                                        <ProgressBar Height="4"
-                                                     Minimum="0"
-                                                     Maximum="100"
-                                                     Value="{x:Bind ViewModel.UpdateService.DownloadProgress, Mode=OneWay}"
-                                                     Visibility="{x:Bind ViewModel.UpdateService.ProgressVisibility, Mode=OneWay}"
-                                                     AutomationProperties.Name="更新下载进度" />
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="1"
-                                                Orientation="Horizontal"
-                                                VerticalAlignment="Center"
-                                                Spacing="8">
-                                        <Button Content="{x:Bind ViewModel.UpdateService.ActionText, Mode=OneWay}"
-                                                Command="{x:Bind ViewModel.RunUpdateActionCommand}"
-                                                IsEnabled="{x:Bind ViewModel.UpdateService.IsActionEnabled, Mode=OneWay}"
-                                                Visibility="{x:Bind ViewModel.UpdateService.ActionVisibility, Mode=OneWay}"
-                                                AutomationProperties.Name="更新操作"
-                                                Style="{StaticResource SettingsPrimaryActionButtonStyle}" />
-                                        <Button Content="取消"
-                                                Command="{x:Bind ViewModel.CancelUpdateCommand}"
-                                                Visibility="{x:Bind ViewModel.UpdateService.CancelVisibility, Mode=OneWay}"
-                                                AutomationProperties.Name="取消下载更新"
-                                                Style="{StaticResource SettingsSecondaryActionButtonStyle}" />
-                                    </StackPanel>
+                                    <TextBlock Text="{x:Bind ViewModel.UpdateDescription}"
+                                               VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Style="{StaticResource SettingsCaptionStyle}" />
+                                    <HyperlinkButton Grid.Column="1" Content="查看发布页"
+                                                     NavigateUri="https://github.com/godgege/NPP/releases/latest"
+                                                     VerticalAlignment="Center" />
                                 </Grid>
                             </Border>
                         </Grid>

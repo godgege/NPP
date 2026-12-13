@@ -26,10 +26,10 @@ typedef enum _AIO_TYPE {
 	AIO_BYPNAME
 } AIO_TYPE;
 
-__declspec(dllexport) BOOL __cdecl aio_register(LPWSTR value);
-__declspec(dllexport) BOOL __cdecl aio_unregister(LPWSTR value);
 __declspec(dllexport) BOOL __cdecl aio_dial(int name, LPWSTR value);
-__declspec(dllexport) BOOL __cdecl aio_init();
+__declspec(dllexport) BOOL __cdecl aio_initSession(const char* driverName);
+__declspec(dllexport) BOOL __cdecl aio_setPathRules(const wchar_t* const* paths,
+    const wchar_t* const* owners, size_t count, BOOL live);
 __declspec(dllexport) void __cdecl aio_free();
 __declspec(dllexport) ULONG64 __cdecl aio_getUP();
 __declspec(dllexport) ULONG64 __cdecl aio_getDL();
@@ -64,16 +64,10 @@ private enum NameList : int
 }
 
 [DllImport("Redirector.bin", CallingConvention = CallingConvention.Cdecl)]
-public static extern bool aio_register([MarshalAs(UnmanagedType.LPWStr)] string value);
-
-[DllImport("Redirector.bin", CallingConvention = CallingConvention.Cdecl)]
-public static extern bool aio_unregister([MarshalAs(UnmanagedType.LPWStr)] string value);
-
-[DllImport("Redirector.bin", CallingConvention = CallingConvention.Cdecl)]
 public static extern bool aio_dial(NameList name, [MarshalAs(UnmanagedType.LPWStr)] string value);
 
 [DllImport("Redirector.bin", CallingConvention = CallingConvention.Cdecl)]
-public static extern bool aio_init();
+public static extern bool aio_initSession([MarshalAs(UnmanagedType.LPStr)] string driverName);
 
 [DllImport("Redirector.bin", CallingConvention = CallingConvention.Cdecl)]
 public static extern void aio_free();
@@ -84,3 +78,5 @@ public static extern ulong aio_getUP();
 [DllImport("Redirector.bin", CallingConvention = CallingConvention.Cdecl)]
 public static extern ulong aio_getDL();
 ```
+
+`aio_setPathRules` 接收等长的路径与应用组键数组。目录以反斜杠结尾，精确文件以 EXE 完整路径表示。启动前传入 `live = FALSE` 暂存规则，运行中传入 `TRUE` 原子替换全部规则。路径及组键相同的规则复用流量计数和继承标识。详见 [应用分流规则](../../../APPLICATION_ROUTING.md)。

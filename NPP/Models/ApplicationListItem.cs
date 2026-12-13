@@ -7,11 +7,10 @@ using Windows.Foundation;
 
 namespace NPP.Models;
 
-public enum ApplicationTargetKind
+public sealed record ApplicationRulePath(ApplicationListItem Row, string Path, bool IsDirectory, bool CanRemove)
 {
-    InstalledApplication,
-    Directory,
-    Executable
+    public string Label => IsDirectory ? "目录" : "精确 EXE";
+    public Visibility RemoveVisibility => CanRemove ? Visibility.Visible : Visibility.Collapsed;
 }
 
 public sealed class ApplicationListItem(
@@ -36,7 +35,7 @@ public sealed class ApplicationListItem(
     private bool _canRunLaunchAction;
     private ApplicationLaunchPreferences _launchPreferences = new();
     private ApplicationLaunchTarget? _launchTarget;
-    private bool _iconRequested;
+    private bool? _requestedLightBackground;
     private ImageSource? _icon;
 
     public string SourceKey { get; } = sourceKey;
@@ -57,15 +56,16 @@ public sealed class ApplicationListItem(
     internal InstalledApp? InstalledApp { get; } = installedApp;
     internal IReadOnlyList<string>? FixedExecutables { get; } = fixedExecutables;
 
-    internal async Task LoadIconAsync()
+    internal async Task LoadIconAsync(ElementTheme theme)
     {
-        if (_iconRequested || Kind == ApplicationTargetKind.Directory)
+        var lightBackground = InstalledApp?.PackageLogoResource is not null && theme == ElementTheme.Light;
+        if (_requestedLightBackground == lightBackground || Kind == ApplicationTargetKind.Directory)
             return;
 
-        _iconRequested = true;
+        _requestedLightBackground = lightBackground;
         var fallbackPath = Kind == ApplicationTargetKind.Executable ? InstallPath : LaunchExecutablePath;
-        var icon = await ApplicationIconLoader.LoadAsync(InstalledApp, fallbackPath);
-        if (icon is null)
+        var icon = await ApplicationIconLoader.LoadAsync(InstalledApp, fallbackPath, lightBackground);
+        if (icon is null || _requestedLightBackground != lightBackground)
             return;
 
         _icon = icon;
@@ -100,13 +100,14 @@ public sealed class ApplicationListItem(
         {
             if (SetProperty(ref _canChangeWhileRunning, value))
             {
+                OnPropertyChanged(nameof(CanAddExecutable));
                 OnPropertyChanged(nameof(CanToggleSelection));
                 OnPropertyChanged(nameof(CanRemove));
             }
         }
     }
 
-    public bool CanToggleSelection => IsEditable || (CanChangeWhileRunning && !IsSelected);
+    public bool CanToggleSelection => IsEditable || CanChangeWhileRunning;
     public bool CanRemove => IsManualEntry && (IsEditable || CanChangeWhileRunning);
 
     public ProcessGroup? RuleGroup
@@ -122,6 +123,7 @@ public sealed class ApplicationListItem(
             OnPropertyChanged(nameof(InboundTrafficVisibility));
             OnPropertyChanged(nameof(CanAddExecutable));
             OnPropertyChanged(nameof(RuleActionsVisibility));
+            OnPropertyChanged(nameof(RulePaths));
             OnPropertyChanged(nameof(Executables));
             OnPropertyChanged(nameof(DetailsMessage));
             OnPropertyChanged(nameof(DetailsMessageVisibility));
@@ -162,8 +164,29 @@ public sealed class ApplicationListItem(
         SetProperty(ref _inboundRate, "0 B/s", nameof(InboundRate));
         SetProperty(ref _inboundPoints, null, nameof(InboundPoints));
     }
-    public bool CanAddExecutable => IsEditable && IsSelected && !IsManualEntry;
-    public Visibility RuleActionsVisibility => IsSelected && !IsManualEntry ? Visibility.Visible : Visibility.Collapsed;
+    public bool CanAddExecutable => IsSelected && (IsEditable || CanChangeWhileRunning);
+    public Visibility RuleActionsVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
+    public IReadOnlyList<ApplicationRulePath> RulePaths
+    {
+        get
+        {
+            if (RuleGroup?.RoutingRule is not { } rule) return [];
+            var primary = Kind == ApplicationTargetKind.Executable ? RoutingDirectory : InstallPath;
+            var paths = rule.Directories.Select(path => new ApplicationRulePath(this, path, true,
+                !path.Equals(primary, StringComparison.OrdinalIgnoreCase))).ToList();
+            foreach (var path in rule.Executables)
+            {
+                var fixedFile = path.Equals(InstallPath, StringComparison.OrdinalIgnoreCase) ||
+                    FixedExecutables?.Contains(path, StringComparer.OrdinalIgnoreCase) == true ||
+                    (Kind == ApplicationTargetKind.InstalledApplication && !rule.Directories.Contains(InstallPath,
+                        StringComparer.OrdinalIgnoreCase) &&
+                     path.StartsWith(ProcessPathRules.DirectoryKey(InstallPath), StringComparison.OrdinalIgnoreCase));
+                paths.Add(new ApplicationRulePath(this, path, false,
+                    !fixedFile && rule.Directories.Count + rule.Executables.Count > 1));
+            }
+            return paths;
+        }
+    }
     public IReadOnlyList<ProcessEntry> Executables => RuleGroup is { } group
         ? group.Processes
         : _previewExecutables ?? [];
@@ -219,6 +242,7 @@ public sealed class ApplicationListItem(
         {
             OnPropertyChanged(nameof(IncludeDirectory));
             OnPropertyChanged(nameof(RoutingDirectory));
+            OnPropertyChanged(nameof(RulePaths));
             OnPropertyChanged(nameof(RoutingDirectoryVisibility));
             OnPropertyChanged(nameof(ChooseLaunchTargetVisibility));
         }

@@ -46,8 +46,9 @@ try {
 
     $projectDirectories = @(
         'NPP', 'NPP.Routing', 'NPP.Nodes',
-        'NPP.Routing\Native\Redirector',
-        'Tests', 'Tests\ConnectivityChecks', 'Tests\NodeChecks', 'Tests\ModernizationChecks'
+        'NPP.Routing\Native\Redirector', 'NPP.Routing\Native\DriverHost',
+        'Tests', 'Tests\ConnectivityChecks', 'Tests\NodeChecks', 'Tests\ModernizationChecks',
+        'Tests\InteractionChecks', 'Tests\SandboxChecks'
     )
     foreach ($projectDirectory in $projectDirectories) {
         Remove-RepositoryItem "$projectDirectory\bin"

@@ -10,7 +10,7 @@ public sealed class EmbeddedV2rayNService
     private readonly V2rayNUpdateService _updates;
     private readonly SynchronizationContext _dispatcher;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
-    private CancellationTokenSource _shutdown = new();
+    private readonly CancellationTokenSource _shutdown = new();
     private readonly EmbeddedWindow _window = new();
     private CompanionProcessJob? _job;
     private Process? _process;
@@ -266,16 +266,4 @@ public sealed class EmbeddedV2rayNService
         }
     }
 
-    public async Task ResumeAfterFailedUpdateAsync(nint owner, bool restartClient)
-    {
-        if (!_stopping)
-            return;
-        _shutdown.Dispose();
-        _shutdown = new CancellationTokenSource();
-        _stopping = false;
-        if (restartClient)
-            await EnsureStartedAsync(owner);
-        else
-            SetStatus(StoppedStatus);
-    }
 }

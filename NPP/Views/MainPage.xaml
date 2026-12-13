@@ -347,7 +347,7 @@
                                                   FontSize="12"
                                                   VerticalAlignment="Center"
                                                   Foreground="{ThemeResource AppListMutedBrush}" />
-                                        <TextBlock Text="运行中 · 可添加分流应用"
+                                        <TextBlock Text="运行中 · 规则变更适用于新连接"
                                                    Style="{StaticResource AppListCaptionStyle}" />
                                     </StackPanel>
                                 </Border>
@@ -577,6 +577,7 @@
                                                              </Grid>
                                                          </Border>
                                                          <Image Source="{x:Bind Icon, Mode=OneWay}"
+                                                                ActualThemeChanged="ApplicationIcon_ActualThemeChanged"
                                                                 Stretch="Uniform"
                                                                 IsHitTestVisible="False"
                                                                 AutomationProperties.AccessibilityView="Raw" />
@@ -640,6 +641,28 @@
                                                                  IsEnabled="{x:Bind IsEditable, Mode=OneWay}"
                                                                  Click="ChangeRoutingDirectory_Click" />
                                                      </Grid>
+                                                     <ItemsRepeater ItemsSource="{x:Bind RulePaths, Mode=OneWay}">
+                                                         <ItemsRepeater.ItemTemplate>
+                                                             <DataTemplate x:DataType="models:ApplicationRulePath">
+                                                                 <Grid MinHeight="24" ColumnSpacing="8">
+                                                                     <Grid.ColumnDefinitions>
+                                                                         <ColumnDefinition Width="Auto" />
+                                                                         <ColumnDefinition Width="*" />
+                                                                         <ColumnDefinition Width="Auto" />
+                                                                     </Grid.ColumnDefinitions>
+                                                                     <TextBlock Text="{x:Bind Label}" VerticalAlignment="Center"
+                                                                                Style="{StaticResource AppListCaptionStyle}" />
+                                                                     <TextBlock Grid.Column="1" Text="{x:Bind Path}" TextTrimming="CharacterEllipsis"
+                                                                                ToolTipService.ToolTip="{x:Bind Path}" VerticalAlignment="Center"
+                                                                                Style="{StaticResource AppListCaptionStyle}" />
+                                                                     <Button Grid.Column="2" Content="移除" Tag="{x:Bind}" MinHeight="24"
+                                                                             Visibility="{x:Bind RemoveVisibility}" Click="RemoveRulePath_Click"
+                                                                             IsEnabled="{x:Bind Row.CanAddExecutable, Mode=OneWay}"
+                                                                             Style="{StaticResource HomeTextButtonStyle}" />
+                                                                 </Grid>
+                                                             </DataTemplate>
+                                                         </ItemsRepeater.ItemTemplate>
+                                                     </ItemsRepeater>
                                                      <Grid MinHeight="24" ColumnSpacing="8">
                                                          <Grid.ColumnDefinitions>
                                                              <ColumnDefinition Width="*" />
@@ -654,6 +677,12 @@
                                                                      Orientation="Horizontal"
                                                                      HorizontalAlignment="Right"
                                                                      Spacing="6">
+                                                             <Button Content="添加目录" MinHeight="24" Tag="{x:Bind}"
+                                                                     Style="{StaticResource HomeTextButtonStyle}"
+                                                                     Foreground="{ThemeResource AppListAccentBrush}"
+                                                                     Visibility="{x:Bind RuleActionsVisibility, Mode=OneWay}"
+                                                                     IsEnabled="{x:Bind CanAddExecutable, Mode=OneWay}"
+                                                                     Click="AddGroupDirectory_Click" />
                                                              <Button Content="添加 EXE"
                                                                      MinHeight="24"
                                                                      Foreground="{ThemeResource AppListAccentBrush}"

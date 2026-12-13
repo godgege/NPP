@@ -21,7 +21,10 @@ internal static partial class Program
 
     private static async Task<int> Main(string[] args)
     {
-        if (!Environment.UserName.Equals("WDAGUtilityAccount", StringComparison.OrdinalIgnoreCase))
+        var containerType = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control", "ContainerType", 0);
+        if (!Equals(containerType, 4) ||
+            (!Environment.UserName.Equals("WDAGUtilityAccount", StringComparison.OrdinalIgnoreCase) &&
+             !System.Security.Principal.WindowsIdentity.GetCurrent().IsSystem))
         {
             Console.Error.WriteLine("Refusing to load a routing driver outside Windows Sandbox.");
             return 90;
@@ -34,6 +37,10 @@ internal static partial class Program
         }
         if (args[0] == "live-worker")
             return await LiveWorkerAsync(args[1..]);
+        if (args[0] == "launch-helper")
+            return await LaunchHelperAsync(args[1..]);
+        if (args[0] == "detached-helper")
+            return await DetachedHelperAsync(args[1..]);
         if (args[0] == "chain")
         {
             var depth = int.Parse(args[1]);
@@ -49,6 +56,28 @@ internal static partial class Program
             return await ServeProxyOnlyAsync(Path.GetFullPath(args[1]));
         if (args[0] == "ipv6" && args.Length == 3)
             return await AuditIpv6Async(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+        if (args[0] is "driver-session" or "driver-before-attach" && args.Length == 3)
+        {
+            var directory = Path.GetFullPath(args[1]);
+            NativeLibrary.Load(Path.Combine(directory, "nfapi.dll"));
+            NativeLibrary.SetDllImportResolver(typeof(NativeProcessRedirector).Assembly,
+                (name, _, _) => name == "Redirector.bin" ? NativeLibrary.Load(Path.Combine(directory, name)) : 0);
+            try
+            {
+                using var preparing = args[0] == "driver-before-attach" ? WindowsRoutingPlatform.OpenDriver(directory) : null;
+                var router = new ProcessRouter(new NativeProcessRedirector(directory));
+                if (preparing is null)
+                    await router.StartAsync(new RoutingRequest(new ProxyEndpoint("127.0.0.1", 10808),
+                        [Environment.ProcessPath!], new RoutingOptions()));
+                File.WriteAllText(args[2], Environment.ProcessId.ToString());
+                await Task.Delay(Timeout.Infinite);
+            }
+            catch (Exception exception)
+            {
+                File.WriteAllText(args[2] + ".error", exception.ToString());
+                return 1;
+            }
+        }
         if (args[0] != "audit" || args.Length != 3) return 92;
         return await AuditAsync(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
     }
@@ -350,11 +379,28 @@ internal static partial class Program
             Check("concurrent selected and unselected TCP flows remain isolated", concurrent.Select((result, index) => result.Success && result.Prefix == (index % 2 == 0 ? "PROXIED" : "DIRECT")).All(value => value), concurrent);
             Check("the real backend reports forwarded traffic", backend.ReadTraffic().UploadedBytes > 0 && backend.ReadTraffic().DownloadedBytes > 0, backend.ReadTraffic());
             await CheckLiveRulesAsync(router, redirector, selected, unselected, local, direct, Check);
+            await CheckDirectoryRulesAsync(router, workers, selected, local, direct, Check);
             Check("live additions leave system proxy, DNS settings and routes unchanged", before == await NetworkSnapshotAsync());
             await Stop();
             await Expect("stopping removes interception for new TCP connections", "DIRECT", Probe(selected, "tcp"));
 
+            var appRoot = Path.Combine(workers, "App [+]");
+            await router.StartAsync(new RoutingRequest(new ProxyEndpoint("127.0.0.1", (ushort)socks.Port), [], options)
+                { DirectoryPaths = [appRoot] });
+            var freshDirectory = Directory.CreateDirectory(Path.Combine(appRoot, "after-restart", "bin"));
+            var fresh = Path.Combine(freshDirectory.FullName, "New.exe");
+            File.Copy(Environment.ProcessPath!, fresh);
+            await Expect("directory-only startup covers a new version's first TCP connection", "PROXIED", Probe(fresh, "tcp"));
+            await Expect("an independent installation remains direct", "DIRECT", Probe(unselected, "tcp"));
+            await Stop();
+
+            using var existingParent = StartHelperParent(selected, local, direct.TcpPort, "existing");
+            await WaitForMarkerAsync(Path.Combine(workers, "existing.ready"));
             await Start(options with { IncludeChildProcesses = true });
+            await CheckDetachedHelperAsync(existingParent, workers, "existing", Check);
+            using var newParent = StartHelperParent(selected, local, direct.TcpPort, "created");
+            await WaitForMarkerAsync(Path.Combine(workers, "created.ready"));
+            await CheckDetachedHelperAsync(newParent, workers, "created", Check);
             var descendantBefore = backend.ReadRuleDownloads().Single().Bytes;
             await Expect("enabled child matching covers multiple generations", "PROXIED", Probe(selected, "tcp", generations: 2));
             Check("a descendant's download is attributed to the matching ancestor rule", backend.ReadRuleDownloads().Single().Bytes > descendantBefore);

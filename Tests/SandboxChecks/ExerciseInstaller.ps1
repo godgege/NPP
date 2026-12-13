@@ -1,214 +1,176 @@
-param(
-    [Parameter(Mandatory)][string] $MsiPath,
-    [string] $UpgradeMsiPath,
-    [string] $ResultsDirectory = 'C:\NPP-Audit\Installer',
-    [switch] $KeepData
+﻿param(
+    [Parameter(Mandatory)][string] $PackagePath,
+    [Parameter(Mandatory)][string] $CertificatePath,
+    [string] $UpgradePackagePath,
+    [string] $UpgradeCertificatePath,
+    [string] $ResultsDirectory = 'C:\NPP-Audit\MSIX',
+    [switch] $ExerciseRouting,
+    [string] $ProbePath,
+    [switch] $ExerciseNodes
 )
 $ErrorActionPreference = 'Stop'
-if ($env:USERNAME -ne 'WDAGUtilityAccount') { throw 'This test must run inside Windows Sandbox.' }
-
-function Read-MsiPackage([string] $PackagePath) {
-    $path = [IO.Path]::GetFullPath($PackagePath)
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "The MSI file is missing: $path" }
-    $installer = $database = $view = $record = $null
-    $identity = @{ Path = $path }
-    try {
-        $installer = New-Object -ComObject WindowsInstaller.Installer
-        $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($path, 0))
-        foreach ($property in @('ProductCode', 'ProductVersion', 'UpgradeCode', 'ProductName')) {
-            $query = "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$property'"
-            $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($query))
-            $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
-            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-            if ($null -eq $record) { throw "MSI property '$property' is missing from $path" }
-            $identity[$property] = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
-            [Runtime.InteropServices.Marshal]::FinalReleaseComObject($record) | Out-Null
-            $record = $null
-            [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) | Out-Null
-            $view = $null
-        }
-    }
-    finally {
-        foreach ($item in @($record, $view, $database, $installer)) {
-            if ($null -ne $item -and [Runtime.InteropServices.Marshal]::IsComObject($item)) {
-                [Runtime.InteropServices.Marshal]::FinalReleaseComObject($item) | Out-Null
-            }
-        }
-    }
-    if ($identity.ProductName -ne 'NPP') { throw "The test requires an NPP MSI: $path" }
-    return [pscustomobject]$identity
-}
-
-function Installed-Npp {
-    return @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -eq 'NPP' -and $_.SystemComponent -ne 1 })
-}
-
-function Invoke-Msi([string] $Action, [string] $Package, [string] $LogName, [switch] $PreserveUserData) {
-    $arguments = @($Action, ('"{0}"' -f $Package), '/qn', '/norestart', '/L*v', ('"{0}"' -f (Join-Path $ResultsDirectory $LogName)))
-    if ($PreserveUserData) { $arguments += 'NPP_KEEP_DATA=1' }
-    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
-    try { return $process.ExitCode }
-    finally { $process.Dispose() }
-}
-
-$initialPackage = Read-MsiPackage $MsiPath
-$upgradePackage = $null
-if ($UpgradeMsiPath) {
-    $upgradePackage = Read-MsiPackage $UpgradeMsiPath
-    if ($initialPackage.UpgradeCode -ne $upgradePackage.UpgradeCode -or
-        $initialPackage.ProductCode -eq $upgradePackage.ProductCode -or
-        [version]$initialPackage.ProductVersion -ge [version]$upgradePackage.ProductVersion) {
-        throw 'The upgrade MSI must have the same UpgradeCode, a different ProductCode and a newer version.'
-    }
-}
-if (@(Installed-Npp).Count -ne 0) { throw 'Refusing to replace an existing installed NPP instance.' }
-if (@(Get-Process NPP,v2rayN -ErrorAction SilentlyContinue).Count -ne 0) { throw 'Close the sandbox NPP and v2rayN processes before testing installation.' }
-$ResultsDirectory = [IO.Path]::GetFullPath($ResultsDirectory)
-if (Test-Path -LiteralPath $ResultsDirectory) { throw 'Use a fresh installer test result directory.' }
-New-Item -ItemType Directory -Path $ResultsDirectory | Out-Null
-
-$checks = [Collections.Generic.List[object]]::new()
-function Check([string] $Name, [bool] $Passed, $Evidence = $null) {
-    $checks.Add([pscustomobject]@{ Name = $Name; Passed = $Passed; Evidence = $Evidence })
-    [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'installer-checks.json'), (ConvertTo-Json -InputObject @($checks.ToArray()) -Depth 8))
-}
-
-$localAppData = (Get-Item -LiteralPath ([Environment]::GetFolderPath('LocalApplicationData'))).FullName
-$dataRoot = Join-Path $localAppData 'NPP'
-$testId = [guid]::NewGuid().ToString('N')
-$backupName = 'NPP.installer-test-backup-' + $testId
-$backupPath = Join-Path $localAppData $backupName
-$residueName = 'NPP.installer-test-residue-' + $testId
-$settingsPath = Join-Path $dataRoot 'data\settings.json'
-$clientCache = Join-Path $dataRoot 'clients\v2rayN\installer-cache.txt'
-$subscription = Join-Path $dataRoot 'clients\v2rayN\guiConfigs\installer-subscription.json'
-
-function Test-UserData {
-    if (-not (Test-Path -LiteralPath $settingsPath) -or -not (Test-Path -LiteralPath $clientCache) -or -not (Test-Path -LiteralPath $subscription)) { return $false }
-    $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
-    return $settings.routing.proxyPort -eq '18085' -and [IO.File]::ReadAllText($clientCache) -eq $testId -and [IO.File]::ReadAllText($subscription) -eq $testId
-}
-
-$startupTasks = @{}
-$userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-foreach ($taskName in @('NPP Startup', "NPP Startup - $userSid")) {
-    if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) {
-        $startupTasks[$taskName] = Export-ScheduledTask -TaskPath '\' -TaskName $taskName
-    }
-}
-$runKeyPath = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
-$legacyRunValue = $null
-$runKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($runKeyPath)
-if ($runKey) {
-    try {
-        $legacyRunValue = $runKey.GetValue('NPP', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        if ($null -ne $legacyRunValue) { $legacyRunKind = $runKey.GetValueKind('NPP') }
-    }
-    finally { $runKey.Dispose() }
-}
-
-$fixtureOwnsDataRoot = $false
-$activePackage = $null
-$application = $null
-$launcher = $null
-$installedExecutable = $null
-$attemptedLaunch = $false
-try {
-    if (Test-Path -LiteralPath $dataRoot) {
-        # Keep the actual profile outside the uninstall target for the entire test.
-        Rename-Item -LiteralPath $dataRoot -NewName $backupName
-        Write-Output "Original sandbox data moved to $backupPath"
-    }
-    $fixtureOwnsDataRoot = $true
-    foreach ($path in @($settingsPath, $clientCache, $subscription)) {
-        New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
-    }
-    [IO.File]::WriteAllText($settingsPath, '{"schemaVersion":1,"runAtStartup":false,"checkUpdateWhenOpened":false,"routing":{"autoStart":false,"proxyPort":"18085"}}')
-    [IO.File]::WriteAllText((Join-Path $dataRoot '.data-imported-v1'), '1')
-    [IO.File]::WriteAllText($clientCache, $testId)
-    [IO.File]::WriteAllText($subscription, $testId)
-
-    $installExit = Invoke-Msi '/i' $initialPackage.Path 'install.log'
-    $installed = $installExit -in @(0, 3010)
-    Check 'the administrator MSI installs successfully over a synthetic user profile' $installed $installExit
-    if (-not $installed) { throw 'MSI installation failed; inspect install.log.' }
-    $activePackage = $initialPackage
-    $records = @(Installed-Npp)
-    Check 'the MSI registers one visible installed NPP product' ($records.Count -eq 1) @($records | Select-Object DisplayName, DisplayVersion, InstallLocation)
-    if ($records.Count -ne 1) { throw 'Cannot identify the visible application registration.' }
-    $installedRoot = $records[0].InstallLocation
-    Check 'a silent machine installation defaults to Program Files' ($installedRoot.StartsWith($env:ProgramFiles.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) $installedRoot
-    $installedLauncher = Join-Path $installedRoot 'NPP.exe'
-    $installedExecutable = Join-Path $installedRoot 'current\NPP.exe'
-    Check 'the machine installation contains its launcher and current application runtime' ((Test-Path -LiteralPath $installedLauncher) -and (Test-Path -LiteralPath $installedExecutable)) @($installedLauncher, $installedExecutable)
-    if (-not (Test-Path -LiteralPath $installedExecutable)) { throw 'The installed application runtime is missing.' }
-    $runtimeDirectory = Split-Path -Parent $installedExecutable
-    Check 'the machine installation contains the self-contained runtime and native routing files' ((Test-Path -LiteralPath (Join-Path $runtimeDirectory 'hostfxr.dll')) -and (Test-Path -LiteralPath (Join-Path $runtimeDirectory 'Redirector.bin')) -and (Test-Path -LiteralPath (Join-Path $runtimeDirectory 'bin\nfdriver.sys')))
-    $attemptedLaunch = $true
-    $launcher = Start-Process -FilePath $installedLauncher -WorkingDirectory $installedRoot -WindowStyle Hidden -PassThru
-    $startTimer = [Diagnostics.Stopwatch]::StartNew()
+if ($env:USERNAME -ne 'WDAGUtilityAccount') { throw 'Run this check inside a disposable Windows Sandbox.' }
+$name = 'NPP.Desktop.Dev'
+if (Get-AppxPackage -Name $name) { throw 'A previous test package is installed in this sandbox.' }
+if (Get-Process -Name NPP -ErrorAction SilentlyContinue) { throw 'Another NPP process is running.' }
+[IO.Directory]::CreateDirectory($ResultsDirectory) | Out-Null
+$log = Join-Path $ResultsDirectory 'msix-checks.log'
+function Report([string] $message) { $message | Tee-Object -FilePath $log -Append | Write-Output }
+function Wait-For([scriptblock] $condition, [string] $description) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
-        Start-Sleep -Milliseconds 250
-        $application = Get-Process NPP -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $installedExecutable } | Select-Object -First 1
-    } while ($null -eq $application -and $startTimer.Elapsed.TotalSeconds -lt 15)
-    if ($application) { Start-Sleep -Seconds 3; $application.Refresh() }
-    Check 'the installed launcher starts the application without an external .NET runtime' ($null -ne $application -and -not $application.HasExited) $(if ($application) { $application.Id } else { 'runtime did not start' })
-    Check 'launching the installed application retains the settings, cache and subscription probes' (Test-UserData)
-    if ($application -and -not $application.HasExited) {
-        Stop-Process -Id $application.Id -Force
-        if (-not $application.WaitForExit(10000)) { throw 'The installed test application is still running.' }
-    }
-
-    if ($upgradePackage) {
-        $upgradeExit = Invoke-Msi '/i' $upgradePackage.Path 'upgrade.log'
-        $upgraded = $upgradeExit -in @(0, 3010)
-        Check 'the MSI major upgrade succeeds' $upgraded $upgradeExit
-        if (-not $upgraded) { throw 'MSI major upgrade failed; inspect upgrade.log.' }
-        $activePackage = $upgradePackage
-        $upgradedRecords = @(Installed-Npp)
-        Check 'the major upgrade replaces the older product registration' ($upgradedRecords.Count -eq 1 -and $upgradedRecords[0].UninstallString -like "*$($upgradePackage.ProductCode)*")
-        Check 'the major upgrade preserves settings, cache and subscription probes' (Test-UserData)
-    }
+        if (& $condition) { Report "PASS: $description"; return }
+        Start-Sleep -Milliseconds 400
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Timed out: $description"
 }
-catch { Check 'installer verification completed without an unexpected exception' $false $_.Exception.ToString() }
+function Read-SystemState {
+    $drivers = @(Get-CimInstance Win32_SystemDriver | Where-Object {
+        $_.Name -match '^(netfilter2|npp)' -or $_.PathName -match 'nfdriver\.sys|NPP\.Desktop'
+    } | Sort-Object Name | Select-Object Name, PathName, State)
+    $files = @(Get-ChildItem -LiteralPath "$env:SystemRoot\System32\drivers" -File |
+        Where-Object Name -match '^(netfilter2|nfdriver|npp).*\.sys$' |
+        Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash -LiteralPath $_.FullName).Hash)" })
+    $rules = @(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object {
+        $_.DisplayName -match 'NPP|v2rayN' -or $_.Name -match '[\\]NPP\.Desktop'
+    } |
+        Sort-Object Name | Select-Object Name, DisplayName)
+    $tasks = @(Get-ScheduledTask | Where-Object TaskName -Like 'NPP*' | Sort-Object TaskName | Select-Object TaskName,TaskPath)
+    $services = @(Get-CimInstance Win32_Service | Where-Object Name -like 'NppRoutingDriverHost*' |
+        Sort-Object Name | Select-Object Name,PathName,StartMode)
+    $proxy = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    $legacyData = Test-Path -LiteralPath "$env:LOCALAPPDATA\NPP"
+    return [ordered]@{ Drivers=$drivers; Services=$services; Files=$files; Firewall=$rules; Tasks=$tasks; LegacyData=$legacyData
+        SystemProxy=($proxy | Select-Object ProxyEnable, ProxyServer, AutoConfigURL) } | ConvertTo-Json -Depth 6 -Compress
+}
+function Start-TestPackage($pkg) {
+    $expectedExe = Join-Path $pkg.InstallLocation 'NPP.exe'
+    Start-Process -FilePath explorer.exe -ArgumentList "shell:AppsFolder\$($pkg.PackageFamilyName)!NPP"
+    Wait-For { Get-Process NPP -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -eq $expectedExe -and $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq 'NPP'
+    } } 'the installed WinUI main window opened'
+}
+$addedCertificates = @()
+$installedFullName = $null
+$fixtureProcess = $null
+try {
+    $before = Read-SystemState
+    [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'system-before.json'), $before)
+    foreach ($path in @($CertificatePath,$UpgradeCertificatePath) | Where-Object { $_ }) {
+        $cer = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Get-Item -LiteralPath $path).FullName)
+        $certPath = "Cert:\LocalMachine\TrustedPeople\$($cer.Thumbprint)"
+        if (!(Test-Path -LiteralPath $certPath)) {
+            Import-Certificate -FilePath $path -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+            $addedCertificates += $certPath
+        }
+        $cer.Dispose()
+    }
+    Add-AppxPackage -Path $PackagePath
+    $pkg = Get-AppxPackage -Name $name
+    if (!$pkg) { throw 'The expected development package was not registered.' }
+    $installedFullName = $pkg.PackageFullName
+    $familyRoot = Join-Path "$env:LOCALAPPDATA\Packages" $pkg.PackageFamilyName
+    $startupKey = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$($pkg.PackageFamilyName)\NppStartup"
+    $localState = Join-Path $familyRoot 'LocalState'
+    Start-TestPackage $pkg
+    Wait-For { Test-Path -LiteralPath (Join-Path $localState '.data-imported-v1') } 'NPP initialized package LocalState'
+    $nodeConfig = Join-Path $localState 'clients\v2rayN\guiConfigs'
+    [IO.Directory]::CreateDirectory($nodeConfig) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $nodeConfig 'audit.txt'), 'MSIX data survives upgrade')
+    $process = Get-Process NPP | Where-Object Path -eq (Join-Path $pkg.InstallLocation 'NPP.exe')
+    Stop-Process -Id $process.Id -Force
+    $process.WaitForExit()
+    if ($UpgradePackagePath) {
+        Add-AppxPackage -Path $UpgradePackagePath
+        $new = Get-AppxPackage -Name $name
+        if ($new.PackageFamilyName -ne $pkg.PackageFamilyName -or [version]$new.Version -le [version]$pkg.Version) {
+            throw 'The upgrade must install a newer version in the same package family.'
+        }
+        $pkg = $new
+        $installedFullName = $new.PackageFullName
+        if ([IO.File]::ReadAllText((Join-Path $nodeConfig 'audit.txt')) -ne 'MSIX data survives upgrade') { throw 'Upgrade lost node data.' }
+        Report 'PASS: in-place upgrade preserved user data'
+    }
+    if ($ExerciseRouting -or $ExerciseNodes) {
+        $target = Join-Path $env:SystemRoot 'System32\whoami.exe'
+        $port = 10808
+        if ($ExerciseRouting -and $ProbePath) {
+            $fixtureDir = [IO.Directory]::CreateDirectory((Join-Path $env:TEMP ('NPP-MsixProbe-' + [guid]::NewGuid().ToString('N')))).FullName
+            $target = Join-Path $fixtureDir 'SelectedProbe.exe'
+            Copy-Item -LiteralPath $ProbePath -Destination $target
+            $fixtureProcess = Start-Process -FilePath $ProbePath -ArgumentList @('proxy-only',('"{0}"' -f $fixtureDir)) -PassThru -WindowStyle Hidden
+            Wait-For { Test-Path -LiteralPath (Join-Path $fixtureDir 'ready.json') } 'the isolated loopback SOCKS5 test server is ready'
+            $fixture = Get-Content -LiteralPath (Join-Path $fixtureDir 'ready.json') -Raw | ConvertFrom-Json
+            $port = $fixture.SocksPort
+        }
+        $source = 'file|' + $target
+        $groups = @{}; $groups[$source] = @($target)
+        $manual = @{}; $manual[$source] = $null
+        $config = @{ schemaVersion=1; runAtStartup=$false; exitWhenClosed=$true; routing=@{
+            autoStart=[bool]$ExerciseRouting; proxyHost='127.0.0.1'; proxyPort=[string]$port; manualApplicationTargets=$manual;
+            advanced=@{bypassLan=$false}; processGroups=$groups }; nodes=@{startWithNpp=[bool]$ExerciseNodes} }
+        if ($ExerciseNodes) {
+            [IO.File]::WriteAllText((Join-Path $nodeConfig 'guiNConfig.json'), '{"SystemProxyItem":{"SysProxyType":2}}')
+        }
+        $settingsDir = [IO.Directory]::CreateDirectory((Join-Path $localState 'data')).FullName
+        [IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), ($config | ConvertTo-Json -Depth 8))
+    }
+    Start-TestPackage $pkg
+    if ($ExerciseRouting) {
+        Wait-For {
+            $latest = Get-ChildItem -LiteralPath (Join-Path $localState 'logging') -Filter 'application*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $latest -and (Select-String -LiteralPath $latest.FullName -SimpleMatch '已启用 1 条精确路径' -Encoding utf8 -Quiet)
+        } 'installed NPP started the real routing driver'
+        if ($ProbePath) {
+            foreach ($protocol in 'tcp','udp') {
+                $probe = (& $target probe $protocol $fixture.Address 443 32 normal) | ConvertFrom-Json
+                if (!$probe.Success -or $probe.Prefix -ne 'PROXIED') {
+                    throw "Packaged NPP failed the $protocol traffic test: $($probe | ConvertTo-Json -Compress)"
+                }
+                Report "PASS: the selected process used the test SOCKS5 proxy for $protocol"
+            }
+        }
+    }
+    if ($ExerciseNodes) {
+        $nodeExe = Join-Path $localState 'clients\v2rayN\v2rayN.exe'
+        Wait-For {
+            (Get-Process v2rayN -ErrorAction SilentlyContinue | Where-Object Path -eq $nodeExe) -and
+            (Get-ChildItem -LiteralPath (Join-Path $localState 'logging') -Filter '*.log' |
+                Select-String -SimpleMatch '内置 v2rayN 已启动' -Encoding utf8 -Quiet)
+        } 'the bundled node client is running from package data'
+    }
+    # Exercise removal with NPP still open. This cannot rely on a graceful application exit.
+    $installedExe = Join-Path $pkg.InstallLocation 'NPP.exe'
+    $installedDirectory = $pkg.InstallLocation
+    Remove-AppxPackage -Package $installedFullName
+    $installedFullName = $null
+    Wait-For { !(Get-AppxPackage -Name $name) -and !(Test-Path -LiteralPath $familyRoot) } 'uninstall removed registration and the package user-data directory'
+    Wait-For { !(Test-Path -LiteralPath $startupKey) } 'the package login startup registration was removed'
+    Wait-For { !(Get-Process NPP -ErrorAction SilentlyContinue | Where-Object Path -eq $installedExe) } 'the packaged process exited'
+    if ($ExerciseNodes) { Wait-For { !(Get-Process v2rayN -ErrorAction SilentlyContinue | Where-Object Path -eq $nodeExe) } 'the bundled node client exited' }
+    Wait-For { !(Test-Path -LiteralPath $installedDirectory) } 'Windows removed the installed application directory'
+    Wait-For { (Read-SystemState) -ceq $before } 'services, drivers, firewall rules, scheduled tasks, system proxy and legacy data match the baseline'
+    Report 'PASS: MSIX lifecycle complete'
+}
+catch {
+    Report ("FAIL: " + $_.Exception.Message)
+    [IO.File]::WriteAllText((Join-Path $ResultsDirectory 'system-after.json'), (Read-SystemState))
+    if ($localState -and (Test-Path -LiteralPath (Join-Path $localState 'logging'))) {
+        Get-ChildItem -LiteralPath (Join-Path $localState 'logging') -File |
+            Copy-Item -Destination $ResultsDirectory
+    }
+    if ($fixtureDir -and (Test-Path -LiteralPath (Join-Path $fixtureDir 'observations.json'))) {
+        Copy-Item -LiteralPath (Join-Path $fixtureDir 'observations.json') -Destination $ResultsDirectory
+    }
+    throw
+}
 finally {
-    try {
-        if ($application) {
-            $application.Refresh()
-            if (-not $application.HasExited) { Stop-Process -Id $application.Id -Force; $application.WaitForExit(10000) | Out-Null }
-            $application.Dispose()
-        }
-        if ($launcher) { $launcher.Dispose() }
-        if ($activePackage) {
-            $uninstallExit = Invoke-Msi '/x' $activePackage.ProductCode 'uninstall.log' -PreserveUserData:$KeepData
-            Check 'the test installation uninstalls successfully' ($uninstallExit -in @(0, 3010)) $uninstallExit
-            Check 'uninstallation removes the registered product and installed executable' (@(Installed-Npp).Count -eq 0 -and ($null -eq $installedExecutable -or -not (Test-Path -LiteralPath $installedExecutable)))
-            if ($KeepData) {
-                Check 'NPP_KEEP_DATA=1 preserves the settings, cache and subscription after silent uninstall' (Test-UserData) $dataRoot
-            }
-            else {
-                Check 'default uninstallation clears the synthetic NPP data directory including settings, cache and subscription' (-not (Test-Path -LiteralPath $dataRoot)) $dataRoot
-            }
-        }
+    if ($fixtureProcess) {
+        [IO.File]::WriteAllText((Join-Path $fixtureDir 'stop'), '')
+        if (!$fixtureProcess.WaitForExit(5000)) { $fixtureProcess.Kill(); $fixtureProcess.WaitForExit() }
+        $fixtureProcess.Dispose()
+        if ([IO.Path]::GetDirectoryName($target) -eq $fixtureDir) { Remove-Item -LiteralPath $target -Force }
     }
-    finally {
-        if ($fixtureOwnsDataRoot -and (Test-Path -LiteralPath $dataRoot)) {
-            Rename-Item -LiteralPath $dataRoot -NewName $residueName
-            Write-Output "Test data left for inspection at $(Join-Path $localAppData $residueName)"
-        }
-        if (Test-Path -LiteralPath $backupPath) { Rename-Item -LiteralPath $backupPath -NewName 'NPP' }
-        if ($attemptedLaunch) {
-            foreach ($taskName in $startupTasks.Keys) {
-                Register-ScheduledTask -TaskPath '\' -TaskName $taskName -Xml $startupTasks[$taskName] -Force | Out-Null
-            }
-            if ($null -ne $legacyRunValue) {
-                $runKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($runKeyPath)
-                try { $runKey.SetValue('NPP', $legacyRunValue, $legacyRunKind) }
-                finally { $runKey.Dispose() }
-            }
-        }
-    }
+    if ($installedFullName) { Remove-AppxPackage -Package $installedFullName -ErrorAction Continue }
+    foreach ($path in $addedCertificates) { Remove-Item -LiteralPath $path -ErrorAction Continue }
 }
-if (@($checks | Where-Object { -not $_.Passed }).Count -gt 0) { exit 1 }
-exit 0

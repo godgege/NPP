@@ -44,7 +44,7 @@ namespace
 	}
 }
 
-SOCKET SocksHelper::Connect()
+SOCKET SocksHelper::Connect(SOCKADDR_IN6& peer)
 {
 	auto client = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
 	if (client == INVALID_SOCKET)
@@ -67,7 +67,9 @@ SOCKET SocksHelper::Connect()
 	timeval timeout{};
 	timeout.tv_sec = 4;
 
-	if (!WSAConnectByNameW(client, (LPWSTR)tgtHost.c_str(), (LPWSTR)tgtPort.c_str(), NULL, NULL, NULL, NULL, &timeout, NULL))
+	DWORD peerLength = sizeof(peer);
+	if (!WSAConnectByNameW(client, (LPWSTR)tgtHost.c_str(), (LPWSTR)tgtPort.c_str(), NULL, NULL,
+		&peerLength, reinterpret_cast<SOCKADDR*>(&peer), &timeout, NULL))
 	{
 		printf("[Redirector][SocksHelper::Connect] Connect to remote server failed: %d\n", WSAGetLastError());
 
@@ -82,6 +84,26 @@ SOCKET SocksHelper::Connect()
 		WSAIoctl(client, SIO_KEEPALIVE_VALS, &data, sizeof(data), NULL, 0, &returned, NULL, NULL);
 	}
 
+	return client;
+}
+
+// Connecting a UDP socket selects its local interface and accepts datagrams only from this peer.
+SOCKET SocksHelper::OpenDatagramSocket(const SOCKADDR_IN6& peer)
+{
+	const SOCKET client = socket(peer.sin6_family, SOCK_DGRAM, IPPROTO_UDP);
+	if (client == INVALID_SOCKET)
+		return INVALID_SOCKET;
+
+	const int v6only = 0;
+	const int length = peer.sin6_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
+	if ((peer.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&peer.sin6_addr) &&
+		setsockopt(client, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&v6only), sizeof(v6only)) == SOCKET_ERROR) ||
+		connect(client, reinterpret_cast<const SOCKADDR*>(&peer), length) == SOCKET_ERROR)
+	{
+		printf("[Redirector][OpenDatagramSocket] Connecting UDP peer failed: %d\n", WSAGetLastError());
+		closesocket(client);
+		return INVALID_SOCKET;
+	}
 	return client;
 }
 
@@ -565,7 +587,8 @@ bool SocksHelper::UDP::Associate()
 	}
 	OperationLease operation(*this);
 
-	SOCKET client = SocksHelper::Connect();
+	SOCKADDR_IN6 peer{};
+	SOCKET client = SocksHelper::Connect(peer);
 	SOCKADDR_IN6 relay{};
 	bool associated = false;
 
@@ -607,6 +630,15 @@ bool SocksHelper::UDP::Associate()
 		if (!SocksHelper::SplitAddr(client, &relay))
 			break;
 
+		// Some servers return an unspecified BND.ADDR to mean their control connection's peer.
+		const auto ipv4 = reinterpret_cast<const SOCKADDR_IN*>(&relay);
+		if ((relay.sin6_family == AF_INET && ipv4->sin_addr.s_addr == INADDR_ANY) ||
+			(relay.sin6_family == AF_INET6 && IN6_IS_ADDR_UNSPECIFIED(&relay.sin6_addr)))
+		{
+			const auto relayPort = relay.sin6_port;
+			relay = peer;
+			relay.sin6_port = relayPort;
+		}
 		associated = true;
 	} while (false);
 
@@ -650,42 +682,8 @@ bool SocksHelper::UDP::CreateUDP()
 	}
 	OperationLease operation(*this);
 
-	SOCKET client = INVALID_SOCKET;
-	bool created = false;
-	if (relay.sin6_family == AF_INET)
-	{
-		client = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-		if (client == INVALID_SOCKET)
-		{
-			printf("[Redirector][SocksHelper::UDP::CreateUDP] Create IPv4 socket failed: %d\n", WSAGetLastError());
-		}
-		else
-		{
-			SOCKADDR_IN bindaddr{};
-			bindaddr.sin_family = AF_INET;
-			if (bind(client, reinterpret_cast<PSOCKADDR>(&bindaddr), sizeof(bindaddr)) == SOCKET_ERROR)
-				printf("[Redirector][SocksHelper::UDP::CreateUDP] Listen IPv4 socket failed: %d\n", WSAGetLastError());
-			else
-				created = true;
-		}
-	}
-	else
-	{
-		client = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
-		if (client == INVALID_SOCKET)
-		{
-			printf("[Redirector][SocksHelper::UDP::CreateUDP] Create IPv6 socket failed: %d\n", WSAGetLastError());
-		}
-		else
-		{
-			SOCKADDR_IN6 bindaddr{};
-			bindaddr.sin6_family = AF_INET6;
-			if (bind(client, reinterpret_cast<PSOCKADDR>(&bindaddr), sizeof(bindaddr)) == SOCKET_ERROR)
-				printf("[Redirector][SocksHelper::UDP::CreateUDP] Listen IPv6 socket failed: %d\n", WSAGetLastError());
-			else
-				created = true;
-		}
-	}
+	SOCKET client = OpenDatagramSocket(relay);
+	bool created = client != INVALID_SOCKET;
 
 	{
 		lock_guard<mutex> lock(this->stateLock);
@@ -748,7 +746,7 @@ void SocksHelper::UDP::Stop()
 		closesocket(control);
 }
 
-bool SocksHelper::UDP::BeginSocketOperation(SOCKET& socket, SOCKET* control, PSOCKADDR_IN6 relay)
+bool SocksHelper::UDP::BeginSocketOperation(SOCKET& socket, SOCKET* control)
 {
 	lock_guard<mutex> lock(this->stateLock);
 	if (this->stopping || this->udpSocket == INVALID_SOCKET)
@@ -761,9 +759,6 @@ bool SocksHelper::UDP::BeginSocketOperation(SOCKET& socket, SOCKET* control, PSO
 			return false;
 		*control = this->tcpSocket;
 	}
-	if (relay != nullptr)
-		*relay = this->address;
-
 	++this->activeOperations;
 	return true;
 }
@@ -813,13 +808,11 @@ int SocksHelper::UDP::Send(PSOCKADDR_IN6 target, const char* buffer, int length)
 	auto dataLength = 3 + 1 + (target->sin6_family == AF_INET ? 4 : 16) + 2 + length;
 
 	SOCKET socket = INVALID_SOCKET;
-	SOCKADDR_IN6 relay{};
-	if (!BeginSocketOperation(socket, nullptr, &relay))
+	if (!BeginSocketOperation(socket))
 		return SOCKET_ERROR;
 	OperationLease operation(*this);
 
-	auto sent = sendto(socket, data.data(), dataLength, 0, reinterpret_cast<PSOCKADDR>(&relay),
-		relay.sin6_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6));
+	auto sent = send(socket, data.data(), dataLength, 0);
 	const int socketError = sent == dataLength ? 0 : WSAGetLastError();
 	if (sent != dataLength)
 	{
@@ -866,7 +859,7 @@ int SocksHelper::UDP::Read(PSOCKADDR_IN6 target, char* buffer, int length, PTIME
 	if (FD_ISSET(control, &fds))
 		return SOCKET_ERROR;
 
-	int size = recvfrom(socket, buffer, length, 0, nullptr, nullptr);
+	int size = recv(socket, buffer, length, 0);
 	if (size <= 0)
 		return size;
 

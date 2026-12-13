@@ -1,6 +1,6 @@
 ﻿#include "TCPHandler.h"
 
-USHORT tcpListen = 0;
+#include <array>
 
 namespace
 {
@@ -297,7 +297,13 @@ namespace
 
 	mutex lifecycleLock;
 	mutex stateLock;
-	SOCKET listenSocket = INVALID_SOCKET;
+	struct Listener
+	{
+		SOCKET socket = INVALID_SOCKET;
+		USHORT port = 0; // Network byte order, ready for the driver redirect.
+	};
+	using Listeners = array<Listener, 2>; // IPv4 and IPv6 loopback, each on its own ephemeral port.
+	Listeners listeners{};
 	thread acceptWorker;
 
 	struct RouteKey
@@ -328,15 +334,13 @@ namespace
 	{
 		if (address.sin6_family == AF_INET)
 			return { AF_INET, reinterpret_cast<const SOCKADDR_IN*>(&address)->sin_port };
-		if (address.sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&address.sin6_addr))
-			return { AF_INET, address.sin6_port };
 		return { AF_INET6, address.sin6_port };
 	}
 
-	bool IsActiveListener(SOCKET listener)
+	bool IsAccepting()
 	{
 		lock_guard<mutex> lock(stateLock);
-		return listenSocket == listener;
+		return listeners[0].socket != INVALID_SOCKET;
 	}
 
 	void JoinContexts(vector<shared_ptr<TCPConnection>>& contexts)
@@ -370,7 +374,7 @@ namespace
 			context->Join();
 	}
 
-	void RegisterConnection(SOCKET listener, SOCKET accepted)
+	void RegisterConnection(SOCKET accepted)
 	{
 		SOCKADDR_IN6 peer{};
 		int peerLength = sizeof(peer);
@@ -393,15 +397,15 @@ namespace
 		{
 			lock_guard<mutex> lock(stateLock);
 			const auto route = routes.find(GetRouteKey(peer));
-			if (listenSocket != listener || route == routes.end())
+			if (listeners[0].socket == INVALID_SOCKET || route == routes.end())
 			{
 				closesocket(accepted);
 				return;
 			}
 
-		auto [id, processId, target, process, processName, downloads] = move(route->second);
+			auto [id, processId, target, process, processName, downloads] = move(route->second);
 			routes.erase(route);
-		context = make_shared<TCPConnection>(accepted, target, move(process), id, processId, move(processName), move(downloads));
+			context = make_shared<TCPConnection>(accepted, target, move(process), id, processId, move(processName), move(downloads));
 			accepted = INVALID_SOCKET;
 			if (!connections.emplace(id, context).second)
 				return;
@@ -424,15 +428,16 @@ namespace
 		}
 	}
 
-	void AcceptLoop(SOCKET listener)
+	void AcceptLoop(Listeners active)
 	{
-		while (IsActiveListener(listener))
+		while (IsAccepting())
 		{
 			ReapFinished();
 
 			fd_set readable;
 			FD_ZERO(&readable);
-			FD_SET(listener, &readable);
+			for (const auto& listener : active)
+				FD_SET(listener.socket, &readable);
 			timeval timeout{};
 			timeout.tv_usec = ACCEPT_POLL_MICROSECONDS;
 
@@ -441,36 +446,76 @@ namespace
 				continue;
 			if (ready == SOCKET_ERROR)
 			{
-				if (IsActiveListener(listener))
+				if (IsAccepting())
 					printf("[Redirector][TCPHandler::Accept] Select failed: %d\n", WSAGetLastError());
 				return;
 			}
-			if (!IsActiveListener(listener))
+			if (!IsAccepting())
 				return;
 
-			const SOCKET accepted = accept(listener, nullptr, nullptr);
-			if (accepted == INVALID_SOCKET)
+			for (const auto& listener : active)
 			{
-				const int error = WSAGetLastError();
-				if (error == WSAEWOULDBLOCK)
+				if (!FD_ISSET(listener.socket, &readable))
 					continue;
-				if (IsActiveListener(listener))
-					printf("[Redirector][TCPHandler::Accept] Accept client failed: %d\n", error);
-				return;
+				const SOCKET accepted = accept(listener.socket, nullptr, nullptr);
+				if (accepted != INVALID_SOCKET)
+					RegisterConnection(accepted);
+				else
+				{
+					const int error = WSAGetLastError();
+					if (error == WSAEWOULDBLOCK || error == WSAECONNRESET)
+						continue;
+					if (IsAccepting())
+						printf("[Redirector][TCPHandler::Accept] Accept client failed: %d\n", error);
+					return;
+				}
 			}
-
-			RegisterConnection(listener, accepted);
 		}
+	}
+
+	bool OpenLoopbackListener(Listener& listener, ADDRESS_FAMILY family)
+	{
+		listener.socket = socket(family, SOCK_STREAM, IPPROTO_TCP);
+		if (listener.socket == INVALID_SOCKET)
+			return false;
+
+		SOCKADDR_IN6 address{};
+		auto ipv4 = reinterpret_cast<SOCKADDR_IN*>(&address);
+		int length = sizeof(address);
+		if (family == AF_INET)
+		{
+			ipv4->sin_family = AF_INET;
+			ipv4->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+			length = sizeof(*ipv4);
+		}
+		else
+			IN6ADDR_SETLOOPBACK(&address);
+
+		u_long nonBlocking = 1;
+		if (bind(listener.socket, reinterpret_cast<SOCKADDR*>(&address), length) == SOCKET_ERROR ||
+			listen(listener.socket, 1024) == SOCKET_ERROR ||
+			ioctlsocket(listener.socket, FIONBIO, &nonBlocking) == SOCKET_ERROR ||
+			getsockname(listener.socket, reinterpret_cast<SOCKADDR*>(&address), &length) == SOCKET_ERROR)
+			return false;
+
+		listener.port = family == AF_INET ? ipv4->sin_port : address.sin6_port;
+		return true;
+	}
+
+	void CloseListeners(const Listeners& active)
+	{
+		for (const auto& listener : active)
+			if (listener.socket != INVALID_SOCKET)
+				closesocket(listener.socket);
 	}
 
 	void FreeLocked()
 	{
-		SOCKET listener = INVALID_SOCKET;
+		Listeners activeListeners;
 		thread listenerWorker;
 		{
 			lock_guard<mutex> lock(stateLock);
-			listener = exchange(listenSocket, INVALID_SOCKET);
-			tcpListen = 0;
+			activeListeners = exchange(listeners, Listeners{});
 			routes.clear();
 			if (acceptWorker.joinable())
 				listenerWorker = move(acceptWorker);
@@ -478,8 +523,7 @@ namespace
 
 		if (listenerWorker.joinable())
 			listenerWorker.join();
-		if (listener != INVALID_SOCKET)
-			closesocket(listener);
+		CloseListeners(activeListeners);
 
 		vector<shared_ptr<TCPConnection>> active;
 		{
@@ -499,66 +543,25 @@ bool TCPHandler::INIT()
 	lock_guard<mutex> lifecycle(lifecycleLock);
 	FreeLocked();
 
-	SOCKET listener = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
-	if (listener == INVALID_SOCKET)
+	Listeners active{};
+	if (!OpenLoopbackListener(active[0], AF_INET) || !OpenLoopbackListener(active[1], AF_INET6))
 	{
-		printf("[Redirector][TCPHandler::INIT] Create socket failed: %d\n", WSAGetLastError());
-		return false;
-	}
-
-	int v6only = 0;
-	if (setsockopt(listener, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<char*>(&v6only), sizeof(v6only)) == SOCKET_ERROR)
-	{
-		printf("[Redirector][TCPHandler::INIT] Set socket option failed: %d\n", WSAGetLastError());
-		closesocket(listener);
-		return false;
-	}
-
-	SOCKADDR_IN6 address{};
-	IN6ADDR_SETANY(&address);
-	if (bind(listener, reinterpret_cast<PSOCKADDR>(&address), sizeof(address)) == SOCKET_ERROR)
-	{
-		printf("[Redirector][TCPHandler::INIT] Bind socket failed: %d\n", WSAGetLastError());
-		closesocket(listener);
-		return false;
-	}
-
-	if (listen(listener, 1024) == SOCKET_ERROR)
-	{
-		printf("[Redirector][TCPHandler::INIT] Listen socket failed: %d\n", WSAGetLastError());
-		closesocket(listener);
-		return false;
-	}
-
-	u_long nonBlocking = 1;
-	if (ioctlsocket(listener, FIONBIO, &nonBlocking) == SOCKET_ERROR)
-	{
-		printf("[Redirector][TCPHandler::INIT] Set nonblocking failed: %d\n", WSAGetLastError());
-		closesocket(listener);
-		return false;
-	}
-
-	int addressLength = sizeof(address);
-	if (getsockname(listener, reinterpret_cast<PSOCKADDR>(&address), &addressLength) == SOCKET_ERROR)
-	{
-		printf("[Redirector][TCPHandler::INIT] Get listen address failed: %d\n", WSAGetLastError());
-		closesocket(listener);
+		printf("[Redirector][TCPHandler::INIT] Open loopback listener failed: %d\n", WSAGetLastError());
+		CloseListeners(active);
 		return false;
 	}
 
 	try
 	{
 		lock_guard<mutex> lock(stateLock);
-		listenSocket = listener;
-		tcpListen = address.sin6_port;
-		acceptWorker = thread([listener] { AcceptLoop(listener); });
+		listeners = active;
+		acceptWorker = thread(AcceptLoop, active);
 	}
 	catch (...)
 	{
 		lock_guard<mutex> lock(stateLock);
-		listenSocket = INVALID_SOCKET;
-		tcpListen = 0;
-		closesocket(listener);
+		listeners = {};
+		CloseListeners(active);
 		printf("[Redirector][TCPHandler::INIT] Unable to start accept worker\n");
 		return false;
 	}
@@ -572,13 +575,16 @@ void TCPHandler::FREE()
 	FreeLocked();
 }
 
-void TCPHandler::CreateHandler(ENDPOINT_ID id, DWORD processId, SOCKADDR_IN6 client, SOCKADDR_IN6 remote,
+USHORT TCPHandler::CreateHandler(ENDPOINT_ID id, DWORD processId, SOCKADDR_IN6 client, SOCKADDR_IN6 remote,
 	wstring processName, DownloadCounter downloads)
 {
 	ProcessHandle process(OpenProcess(SYNCHRONIZE, FALSE, processId), CloseHandle);
 	lock_guard<mutex> lock(stateLock);
-	if (listenSocket != INVALID_SOCKET)
-		routes.insert_or_assign(GetRouteKey(client), PendingRoute{ id, processId, remote, move(process), move(processName), move(downloads) });
+	const auto& listener = listeners[remote.sin6_family == AF_INET ? 0 : 1];
+	if (listener.socket == INVALID_SOCKET)
+		return 0;
+	routes.insert_or_assign(GetRouteKey(client), PendingRoute{ id, processId, remote, move(process), move(processName), move(downloads) });
+	return listener.port;
 }
 
 bool TCPHandler::DeleteHandler(ENDPOINT_ID id, SOCKADDR_IN6 client)

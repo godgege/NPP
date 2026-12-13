@@ -91,6 +91,107 @@ internal static partial class Program
         await ExchangeAsync(addedProcess, "quit");
     }
 
+    private static async Task CheckDirectoryRulesAsync(ProcessRouter router, string workers, string selected,
+        IPAddress address, DirectFixture direct, Action<string, bool, object?> check)
+    {
+        string CopyWorker(string subdirectory)
+        {
+            var path = Path.Combine(Directory.CreateDirectory(Path.Combine(workers, subdirectory)).FullName, "Helper.exe");
+            File.Copy(Environment.ProcessPath!, path, true);
+            return path;
+        }
+        Task<ProbeResult> Probe(string exe, string protocol = "tcp") => RunWorkerAsync(exe, "probe", protocol,
+            address.ToString(), (protocol == "tcp" ? direct.TcpPort : direct.UdpPort).ToString(), "128", "normal");
+
+        var root = ProcessPathRules.DirectoryKey(Path.Combine(workers, "APP [+]"));
+        var helpers = ProcessPathRules.DirectoryKey(Path.Combine(workers, "AppData", "private"));
+        var other = CopyWorker("Other");
+        var rules = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [selected] = "original", [root] = "product", [helpers] = "product", [other] = "manual"
+        };
+        await router.ReplaceRulesAsync(rules);
+        var updated = CopyWorker(Path.Combine("App [+]", "new-build", "bin"));
+        var independent = CopyWorker(Path.Combine("AppData", "private", "bin"));
+        var adjacent = CopyWorker("App [+]-other");
+        var outside = CopyWorker(Path.Combine("Other", "bin"));
+        var first = await Probe(updated);
+        var independentUdp = await Probe(independent, "udp");
+        var excluded = await Task.WhenAll(Probe(adjacent), Probe(outside));
+        var manual = await Probe(other);
+        check("new subdirectories hit on the first connection and standalone helpers use their own directory",
+            first.Prefix == "PROXIED" && independentUdp.Prefix == "PROXIED" &&
+            excluded.All(result => result.Prefix == "DIRECT") && manual.Prefix == "PROXIED",
+            new { first, independentUdp, excluded, manual });
+        var nested = ProcessPathRules.DirectoryKey(Path.GetDirectoryName(updated)!);
+        rules[nested] = "nested";
+        rules[updated] = "exact";
+        await router.ReplaceRulesAsync(rules);
+        ulong Bytes(string key) => router.ReadRuleDownloads().Single(rule => rule.ExecutablePath == key).Bytes;
+        var original = Bytes(root);
+        await Probe(updated);
+        check("exact rule takes precedence without charging either directory",
+            Bytes(updated) > 0 && Bytes(nested) == 0 && Bytes(root) == original, router.ReadRuleDownloads());
+        rules.Remove(updated);
+        await router.ReplaceRulesAsync(rules);
+        await Probe(updated);
+        check("removing the exact path falls back to the most specific directory",
+            Bytes(nested) > 0 && Bytes(root) == original, router.ReadRuleDownloads());
+        await router.ReplaceRulesAsync(new Dictionary<string, string> { [selected] = "original" });
+        check("removing directory scopes releases subsequent connections", (await Probe(updated)).Prefix == "DIRECT", updated);
+    }
+
+    private static Process StartHelperParent(string selected, IPAddress address, int port, string name)
+    {
+        var marker = Path.Combine(Path.GetDirectoryName(selected)!, name);
+        var info = new ProcessStartInfo(selected) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var argument in new[] { "launch-helper", marker, address.ToString(), port.ToString() })
+            info.ArgumentList.Add(argument);
+        return Process.Start(info) ?? throw new IOException("Unable to launch helper parent");
+    }
+
+    private static async Task WaitForMarkerAsync(string path)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!File.Exists(path)) await Task.Delay(40, timeout.Token);
+    }
+
+    private static async Task<int> LaunchHelperAsync(string[] args)
+    {
+        var info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ChildProbe.exe"))
+            { UseShellExecute = false, CreateNoWindow = true };
+        info.ArgumentList.Add("detached-helper");
+        foreach (var argument in args) info.ArgumentList.Add(argument);
+        using var child = Process.Start(info) ?? throw new IOException("Unable to launch helper");
+        await WaitForMarkerAsync(args[0] + ".exit");
+        return 0;
+    }
+
+    private static async Task<int> DetachedHelperAsync(string[] args)
+    {
+        File.WriteAllText(args[0] + ".ready", Environment.ProcessId.ToString());
+        await WaitForMarkerAsync(args[0] + ".connect");
+        var result = await ProbeAsync(["tcp", args[1], args[2], "128", "normal"]);
+        await File.WriteAllTextAsync(args[0] + ".tmp", JsonSerializer.Serialize(result));
+        File.Move(args[0] + ".tmp", args[0] + ".result");
+        return 0;
+    }
+
+    private static async Task CheckDetachedHelperAsync(Process parent, string workers, string name,
+        Action<string, bool, object?> check)
+    {
+        var marker = Path.Combine(workers, name);
+        File.WriteAllText(marker + ".exit", "");
+        await parent.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        // Wait past the ETW buffer flush interval. No live parent is available for the connection.
+        await Task.Delay(500);
+        File.WriteAllText(marker + ".connect", "");
+        await WaitForMarkerAsync(marker + ".result");
+        var result = JsonSerializer.Deserialize<ProbeResult>(await File.ReadAllTextAsync(marker + ".result"));
+        check($"{name} child keeps its inherited rule after the selected parent exits",
+            result is { Success: true, Prefix: "PROXIED" }, result);
+    }
+
     private static Process OpenLiveWorker(string executable, IPAddress destination, int port)
     {
         var info = new ProcessStartInfo(executable)

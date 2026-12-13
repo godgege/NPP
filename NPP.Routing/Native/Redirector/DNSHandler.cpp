@@ -137,26 +137,14 @@ namespace
 			if (IsCancelled(token))
 				return;
 
-			SocketHandle remoteSocket(socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP));
+			SocketHandle remoteSocket(SocksHelper::OpenDatagramSocket(server));
 			if (remoteSocket.get() == INVALID_SOCKET)
-				return;
-
-			int v6only = 0;
-			if (setsockopt(remoteSocket.get(), IPPROTO_IPV6, IPV6_V6ONLY,
-				reinterpret_cast<char*>(&v6only), sizeof(v6only)) == SOCKET_ERROR)
-				return;
-
-			SOCKADDR_IN6 addr{};
-			IN6ADDR_SETANY(&addr);
-			if (bind(remoteSocket.get(), reinterpret_cast<PSOCKADDR>(&addr), sizeof(addr)) == SOCKET_ERROR)
 				return;
 
 			if (IsCancelled(token))
 				return;
 
-			const int serverLength = server.sin6_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
-			if (sendto(remoteSocket.get(), packet.data(), static_cast<int>(packet.size()), 0,
-				reinterpret_cast<const SOCKADDR*>(&server), serverLength) != static_cast<int>(packet.size()))
+			if (send(remoteSocket.get(), packet.data(), static_cast<int>(packet.size()), 0) != static_cast<int>(packet.size()))
 				return;
 
 			vector<char> buffer(65536);
@@ -178,7 +166,7 @@ namespace
 				if (IsCancelled(token))
 					return;
 
-				const int size = recvfrom(remoteSocket.get(), buffer.data(), static_cast<int>(buffer.size()), 0, nullptr, nullptr);
+				const int size = recv(remoteSocket.get(), buffer.data(), static_cast<int>(buffer.size()), 0);
 				if (size == SOCKET_ERROR || size == 0)
 					return;
 

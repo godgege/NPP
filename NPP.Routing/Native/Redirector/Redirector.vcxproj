@@ -106,6 +106,7 @@
     <ClCompile Include="DNSHandler.cpp" />
     <ClCompile Include="EventHandler.cpp" />
     <ClCompile Include="IPEventHandler.cpp" />
+    <ClCompile Include="ProcessEvents.cpp" />
     <ClCompile Include="Redirector.cpp" />
     <ClCompile Include="SocksHelper.cpp" />
     <ClCompile Include="TCPHandler.cpp" />
@@ -116,6 +117,7 @@
     <ClInclude Include="DNSHandler.h" />
     <ClInclude Include="EventHandler.h" />
     <ClInclude Include="IPEventHandler.h" />
+    <ClInclude Include="ProcessRules.h" />
     <ClInclude Include="Based.h" />
     <ClInclude Include="SocksHelper.h" />
     <ClInclude Include="TCPHandler.h" />
@@ -123,6 +125,13 @@
     <ClInclude Include="Utils.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ItemGroup>
+    <ProjectReference Include="..\DriverHost\DriverHost.vcxproj">
+      <Project>{A3D14F5D-5E48-4790-846D-A9EAFECBC374}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

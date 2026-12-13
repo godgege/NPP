@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using NPP.Configuration;
 using NPP.Models;
@@ -30,6 +31,19 @@ internal static class Program
 
 internal static class InteractionChecks
 {
+    private static async Task LoadPathProfileAsync(SettingsStore store, AppSettings settings,
+        Dictionary<string, string[]> groups)
+    {
+        var document = JsonSerializer.SerializeToNode(settings, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var routing = document["routing"]!.AsObject();
+        routing.Remove("applicationRules");
+        routing["processGroups"] = JsonSerializer.SerializeToNode(groups);
+        if (settings.DataVersion == 0) document.AsObject().Remove("dataVersion");
+        Directory.CreateDirectory(Path.GetDirectoryName(store.FileFullName)!);
+        await File.WriteAllTextAsync(store.FileFullName, document.ToJsonString());
+        await store.LoadAsync();
+    }
+
     public static async Task RunAsync()
     {
         var results = Path.GetFullPath(Path.Combine("Tests", "results"));
@@ -93,11 +107,6 @@ internal static class InteractionChecks
             await client.StopAsync();
             Check(client.ShutdownToken.IsCancellationRequested,
                 "application shutdown still cancels outstanding client operations");
-            await client.ResumeAfterFailedUpdateAsync(0, restartClient: false);
-            await client.StopClientAsync();
-            Check(!client.ShutdownToken.IsCancellationRequested && !client.IsStopping,
-                "manual stop remains reusable after application-update recovery");
-            await client.StopAsync();
             await viewModel.InitializeAsync();
             var startFeedback = new List<string>();
             viewModel.RoutingStartFailed += (_, message) => startFeedback.Add(message);
@@ -139,15 +148,15 @@ internal static class InteractionChecks
             // A manually edited group must survive rediscovery without rescanning.
             group.Processes.Remove(group.Processes.Single(process => process.FullPath == extraExe));
             await viewModel.SaveSettingsAsync();
-            var savedGroup = state.Settings.Routing.ProcessGroups[group.SourceKey].ToArray();
+            var savedGroup = state.Settings.Routing.ApplicationRules[group.SourceKey].Executables.ToArray();
             original.IsExpanded = false;
             await viewModel.StartStopCommand.ExecuteAsync(null);
             Check(startFeedback.Count == 3, "a valid start does not repeat an earlier validation prompt");
             Check(routing.CurrentState == RoutingState.Running && !viewModel.CanEditConfiguration &&
                   viewModel.CanBrowseApplications && viewModel.CanRefreshApps,
                 "running routing keeps browsing and refresh available while locking rule edits");
-            Check(!original.IsEditable && !group.IsEditable && !viewModel.AddExeToGroupCommand.CanExecute(group),
-                "existing app rows and group mutation commands become read-only");
+            Check(!original.IsEditable && !group.IsEditable && viewModel.AddExeToGroupCommand.CanExecute(group),
+                "running apps can add individual rule paths without changing the entire selection");
             original.IsExpanded = true;
             await viewModel.ShowApplicationDetailsAsync(original);
             Check(original.IsExpanded && ReferenceEquals(group, original.RuleGroup) &&
@@ -173,7 +182,7 @@ internal static class InteractionChecks
                 "refresh exposes newly installed apps while preserving search and selected applications");
             Check(ReferenceEquals(group, viewModel.ProcessGroups.Single()) && group.Processes.Count == 1 &&
                   group.Processes.Single().FullPath == originalExe &&
-                  savedGroup.SequenceEqual(state.Settings.Routing.ProcessGroups[group.SourceKey]) && backend.StartCount == 1,
+                  savedGroup.SequenceEqual(state.Settings.Routing.ApplicationRules[group.SourceKey].Executables) && backend.StartCount == 1,
                 "refresh preserves edited process groups, persisted rules and the running backend session");
             Check(viewModel.FilteredApps.All(app => !app.IsEditable) &&
                   viewModel.FilteredApps.Single(app => app.InstallPath == newDirectory).CanToggleSelection,
@@ -188,8 +197,8 @@ internal static class InteractionChecks
                   discovered.Executables.Select(process => process.FullPath).SequenceEqual([newExe]),
                 "an unchecked app can load its executable preview while routing");
             discovered.IsExpanded = false;
-            Check(viewModel.ProcessGroups.Single() == group && state.Settings.Routing.ProcessGroups.Count == 1 &&
-                  savedGroup.SequenceEqual(state.Settings.Routing.ProcessGroups[group.SourceKey]) && backend.StartCount == 1,
+            Check(viewModel.ProcessGroups.Single() == group && state.Settings.Routing.ApplicationRules.Count == 1 &&
+                  savedGroup.SequenceEqual(state.Settings.Routing.ApplicationRules[group.SourceKey].Executables) && backend.StartCount == 1,
                 "viewing or collapsing an app preserves saved rules and the running backend session");
 
             var retained = viewModel.FilteredApps.ToArray();
@@ -198,12 +207,14 @@ internal static class InteractionChecks
             Check(retained.SequenceEqual(viewModel.FilteredApps) && viewModel.CanRefreshApps && !viewModel.IsRefreshingApps,
                 "failed refresh preserves the previous list and allows retry");
             viewModel.ClearSelection();
-            await viewModel.AddExeToGroupCommand.ExecuteAsync(group);
+            await viewModel.AddExeToGroupCommand.ExecuteAsync(new ProcessGroup { SourceKey = group.SourceKey });
             var checkedApp = viewModel.FilteredApps.Single(app => app.InstallPath == originalDirectory);
+            backend.BeforeRemove = _ => throw new IOException("simulated rule removal failure");
             await viewModel.SetApplicationSelectedAsync(checkedApp, false);
+            backend.BeforeRemove = null;
             Check(viewModel.ProcessGroups.Single() == group && checkedApp.IsSelected && !discovered.IsSelected &&
                   !discovered.IsExpanded && discovered.Executables.Select(process => process.FullPath).SequenceEqual([newExe]),
-                "bulk clearing, rule detail edits and unchecking are rejected during routing");
+                "bulk clearing, stale edits and failed live removals preserve the active group");
 
             catalog.Discover = _ => Task.FromResult(new List<InstalledApp>());
             await viewModel.RefreshAppsCommand.ExecuteAsync(null);
@@ -285,10 +296,14 @@ internal static class InteractionChecks
                 "a file targets one executable and a folder includes nested executables");
             await viewModel.StartStopCommand.ExecuteAsync(null);
             Check(backend.LastRequest?.ExecutablePaths.ToHashSet(StringComparer.OrdinalIgnoreCase)
-                      .SetEquals([originalExe, manualExe, folderExe, nestedExe]) == true,
-                "routing receives only the selected exact file, recursive folder, and existing application rules");
-            Check(folderRow.CanRemove && !folderRow.IsEditable && !folderRow.CanToggleSelection,
-                "a manual entry can be removed while its rule details and selection remain locked");
+                      .SetEquals([originalExe, manualExe]) == true &&
+                  backend.LastRequest.DirectoryPaths.SequenceEqual([manualDirectory]),
+                "routing receives one directory rule for a whole folder and the two exact files");
+            Check(folderRow.CanRemove && !folderRow.IsEditable && folderRow.CanToggleSelection,
+                "a running manual entry can be unchecked or removed");
+            await viewModel.SetApplicationSelectedAsync(folderRow, false);
+            Check(!folderRow.IsSelected && !backend.ActiveRules.ContainsKey(ProcessPathRules.DirectoryKey(manualDirectory)) &&
+                  backend.ActiveRules.ContainsKey(manualExe), "unchecking a live folder withdraws only its directory rule");
             await viewModel.StartStopCommand.ExecuteAsync(null);
 
             viewModel.ClearSelection();
@@ -297,7 +312,7 @@ internal static class InteractionChecks
             Check(viewModel.FilteredApps.Select(row => row.Kind)
                       .SequenceEqual([ApplicationTargetKind.Executable, ApplicationTargetKind.Directory]) &&
                   viewModel.FilteredApps.All(row => row.IsManualEntry && !row.IsSelected) &&
-                  reloadedState.Settings.Routing.ProcessGroups.Count == 0 &&
+                  reloadedState.Settings.Routing.ApplicationRules.Count == 0 &&
                   reloadedState.Settings.Routing.ManualApplicationTargets.Count == 2,
                 "clearing selection preserves unchecked manual entries and saves the cleared routing membership");
 
@@ -321,9 +336,7 @@ internal static class InteractionChecks
             var legacyState = new ApplicationState(root, state.ExecutablePath, Path.Combine(root, "legacy-manual"));
             var legacyStore = new SettingsStore(legacyState);
             var legacySource = $"directory|{originalDirectory}";
-            legacyState.Settings.Routing.ProcessGroups[legacySource] = [originalExe];
-            await legacyStore.SaveOrThrowAsync();
-            await legacyStore.LoadAsync();
+            await LoadPathProfileAsync(legacyStore, legacyState.Settings, new() { [legacySource] = [originalExe] });
             var legacyCatalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp>()) };
             using var legacyViewModel = new MainViewModel(legacyState, new RoutingManager(new ProcessRouter(new FakeBackend()), legacyState),
                 legacyStore, legacyCatalog);
@@ -337,7 +350,7 @@ internal static class InteractionChecks
             var legacyReloaded = new ApplicationState(root, state.ExecutablePath, legacyState.DataDirectory);
             var legacyReloadedStore = new SettingsStore(legacyReloaded);
             await legacyReloadedStore.LoadAsync();
-            Check(legacyReloaded.Settings.Routing.ProcessGroups.Count == 0 &&
+            Check(legacyReloaded.Settings.Routing.ApplicationRules.Count == 0 &&
                   legacyReloaded.Settings.Routing.ManualApplicationTargets[legacyRow.SourceKey]?.SequenceEqual([originalExe]) == true,
                 "clearing a legacy folder saves its exact path set without any active process rules");
             using var reopenedLegacy = new MainViewModel(legacyReloaded,
@@ -352,6 +365,9 @@ internal static class InteractionChecks
                 "rechecking a legacy folder does not include other executables from the same directory");
 
             await CheckApplicationRelocationAsync(root, Check);
+            await CheckCodexRelocationAsync(root, Check);
+            await CheckDirectoryRulesAsync(root, Check);
+            await CheckManualRuleMigrationAsync(root, Check);
             await CheckLegacyApplicationRelocationAsync(root, Check);
             await CheckStaleApplicationRulesAsync(root, Check);
             await CheckMissingManualTargetsAsync(root, Check);
@@ -432,11 +448,11 @@ internal static class InteractionChecks
         await viewModel.SetApplicationSelectedAsync(row, true);
         var reloaded = new ApplicationState(root, state.ExecutablePath, state.DataDirectory);
         await new SettingsStore(reloaded).LoadAsync();
-        check(row.IsSelected && !row.CanToggleSelection && !row.IsEditable && backend.IsActive &&
+        check(row.IsSelected && row.CanToggleSelection && !row.IsEditable && backend.IsActive &&
               backend.StartCount == 2 && backend.AddedPaths.SequenceEqual([newExe]) &&
               viewModel.ProcessGroups.Count == 2 &&
-              reloaded.Settings.Routing.ProcessGroups.TryGetValue(row.SourceKey, out var saved) &&
-              saved.SequenceEqual([newExe]),
+              reloaded.Settings.Routing.ApplicationRules.TryGetValue(row.SourceKey, out var saved) &&
+              saved.Executables.SequenceEqual([newExe]),
             "successful live selection adds only the new app, saves it and keeps the same backend session running");
         await viewModel.StartStopCommand.ExecuteAsync(null);
         await viewModel.StartStopCommand.ExecuteAsync(null);
@@ -460,7 +476,7 @@ internal static class InteractionChecks
         await new SettingsStore(reloaded).LoadAsync();
         check(viewModel.AddApplicationFileCommand.CanExecute(null) && thirdRow.CanToggleSelection && !thirdRow.IsSelected &&
               backend.AddedPaths.SequenceEqual([newExe]) && reloaded.Settings.Routing.ManualApplicationTargets.ContainsKey(thirdRow.SourceKey) &&
-              !reloaded.Settings.Routing.ProcessGroups.ContainsKey(thirdRow.SourceKey),
+              !reloaded.Settings.Routing.ApplicationRules.ContainsKey(thirdRow.SourceKey),
             "adding an executable during routing saves one unchecked entry for subsequent live selection");
         var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -478,8 +494,8 @@ internal static class InteractionChecks
         await new SettingsStore(reloaded).LoadAsync();
         check(stopWaitedForUpdate && !backend.IsActive && routing.CurrentState == RoutingState.Stopped &&
               backend.AddedPaths.SequenceEqual([newExe, thirdExe]) &&
-              reloaded.Settings.Routing.ProcessGroups.TryGetValue(thirdRow.SourceKey, out var savedThird) &&
-              savedThird.SequenceEqual([thirdExe]),
+              reloaded.Settings.Routing.ApplicationRules.TryGetValue(thirdRow.SourceKey, out var savedThird) &&
+              savedThird.Executables.SequenceEqual([thirdExe]),
             "stop waits for a rule already being published and preserves the completed selection");
     }
 
@@ -531,7 +547,7 @@ internal static class InteractionChecks
               backend.StartCount == 1 && backend.RemovedPaths.SequenceEqual([manualExe]) &&
               !routing.CurrentProcessNames.Contains(Path.GetFileName(manualExe)) &&
               reloaded.Settings.Routing.ManualApplicationTargets.Count == 0 &&
-              reloaded.Settings.Routing.ProcessGroups.Count == 1,
+              reloaded.Settings.Routing.ApplicationRules.Count == 1,
             "hot removal withdraws the exclusive executable rule and persists removal without restarting");
         await viewModel.StartStopCommand.ExecuteAsync(null);
     }
@@ -558,8 +574,7 @@ internal static class InteractionChecks
         var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp>()) };
         var applicationSource = $"file|{primary}";
         var legacySource = $"directory|{legacyDirectory}";
-        state.Settings.Routing.ProcessGroups[legacySource] = [legacyPrimary];
-        await store.SaveOrThrowAsync();
+        await LoadPathProfileAsync(store, state.Settings, new() { [legacySource] = [legacyPrimary] });
 
         using (var viewModel = new MainViewModel(state, new RoutingManager(new ProcessRouter(new FakeBackend()), state),
                    store, catalog))
@@ -591,6 +606,10 @@ internal static class InteractionChecks
             reloadedStore, catalog);
         await reopened.InitializeAsync();
         var reopenedRow = reopened.FilteredApps.Single(app => app.SourceKey == applicationSource);
+        check(reopenedRow.IsSelected && reopenedRow.Executables.Count == 0,
+            "restoring a directory group does not need a recursive preview scan before auto-start");
+        reopenedRow.IsExpanded = true;
+        await reopened.ShowApplicationDetailsAsync(reopenedRow);
         check(reopenedRow.IsSelected && reopenedRow.IncludeDirectory && reopenedRow.RoutingDirectory == applicationDirectory &&
               reopenedRow.RuleGroup?.Processes.Select(process => process.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase)
                   .SetEquals([primary, sibling, nested]) == true,
@@ -675,6 +694,228 @@ internal static class InteractionChecks
             "shutdown disables application launch actions and prevents starting routing");
     }
 
+    private static async Task CheckCodexRelocationAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Directory.CreateDirectory(Path.Combine(root, "codex-relocation")).FullName;
+        var oldRoot = Path.Combine(fixture, "old-install");
+        var newRoot = Directory.CreateDirectory(Path.Combine(fixture, "new-install")).FullName;
+        var oldFile = Path.Combine(oldRoot, "previous", "Codex.exe");
+        var current = Path.Combine(Directory.CreateDirectory(Path.Combine(newRoot, "current")).FullName, "codex.exe");
+        const string identity = "appx|Test.Codex|Main";
+        await File.WriteAllTextAsync(current, "synthetic Codex fixture");
+        foreach (var migrate in new[] { false, true })
+        {
+            var state = new ApplicationState(root, current, Path.Combine(fixture, migrate ? "convert" : "legacy"));
+            var routing = state.Settings.Routing;
+            routing.ApplicationDirectories.Add(oldRoot);
+            routing.SelectedApplicationIdentities[oldRoot] = [identity];
+            state.Settings.DataVersion = migrate ? 0 : 1;
+            var store = new SettingsStore(state);
+            await LoadPathProfileAsync(store, state.Settings, new() { ["app|" + oldRoot] = [oldFile] });
+            routing = state.Settings.Routing;
+            var catalog = new FakeDiscovery
+            {
+                Discover = _ => Task.FromResult(new List<InstalledApp>
+                {
+                    new() { Name = "Codex", InstallPath = newRoot, ExePath = current, HasDedicatedDirectory = true,
+                        IdentityKeys = { identity } }
+                })
+            };
+            var backend = new FakeBackend();
+            using var vm = new MainViewModel(state, new RoutingManager(new ProcessRouter(backend), state), store, catalog);
+            var started = await vm.StartIfConfiguredAsync();
+            var expected = migrate ? ProcessPathRules.DirectoryKey(newRoot) : current;
+            check(started && backend.ActiveRules.Keys.SequenceEqual([expected]) &&
+                  routing.ApplicationDirectories.SequenceEqual([newRoot]) &&
+                  routing.SelectedApplicationExecutableNames[newRoot].Equals("codex.exe", StringComparison.OrdinalIgnoreCase),
+                $"Codex relocation recovers the registered basename from a deleted path after a layout change (migration={migrate})");
+            await vm.StartStopCommand.ExecuteAsync(null);
+        }
+    }
+
+    private static async Task CheckDirectoryRulesAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Directory.CreateDirectory(Path.Combine(root, "directory-rules")).FullName;
+        var install = Directory.CreateDirectory(Path.Combine(fixture, "Desktop")).FullName;
+        var auxiliary = Directory.CreateDirectory(Path.Combine(fixture, "AppData", "helpers")).FullName;
+        var shared = Path.Combine(fixture, "shared.exe");
+        var launcher = Path.Combine(install, "Desktop.exe");
+        var obsolete = Path.Combine(install, "app-1.0", "git-remote-https.exe");
+        var key = $"app|{install}";
+        const string identity = "shortcut:11:Desktop.lnk";
+        await File.WriteAllTextAsync(launcher, "launcher");
+        await File.WriteAllTextAsync(shared, "shared");
+        InstalledApp Discover(string directory) => new()
+        {
+            Name = "Desktop", InstallPath = directory, HasDedicatedDirectory = true,
+            ExePath = Path.Combine(directory, "Desktop.exe"), IdentityKeys = { identity }
+        };
+        var catalog = new FakeDiscovery { Discover = _ => Task.FromResult(new List<InstalledApp> { Discover(install) }) };
+        ApplicationState NewState(string name) => new(fixture, Path.Combine(fixture, "NPP.exe"), Path.Combine(fixture, name));
+        var state = NewState("migration");
+        var settings = new SettingsStore(state);
+        var old = state.Settings.Routing;
+        old.AutoStart = true;
+        old.ApplicationDirectories.Add(install);
+        old.SelectedApplicationIdentities[install] = [identity];
+        old.SelectedApplicationExecutableNames[install] = "Desktop.exe";
+        old.Advanced.IncludeChildProcesses = false;
+        await LoadPathProfileAsync(settings, state.Settings, new() { [key] = [obsolete, shared] });
+        old = state.Settings.Routing;
+        var legacy = await File.ReadAllTextAsync(settings.FileFullName);
+        var backend = new FakeBackend();
+        using (var vm = new MainViewModel(state, new RoutingManager(new ProcessRouter(backend), state), settings, catalog))
+        {
+            await using (var blocked = File.Open(settings.FileFullName, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                check(await vm.StartIfConfiguredAsync() && state.Settings.DataVersion == 0 &&
+                      old.ApplicationRules[key].Directories.Count == 0 &&
+                      backend.LastRequest!.ExecutablePaths.SequenceEqual([shared]) && backend.LastRequest.DirectoryPaths.Count == 0,
+                    "a locked profile keeps legacy exact paths active and leaves the migration pending");
+            }
+            check(await File.ReadAllTextAsync(settings.FileFullName) == legacy,
+                "failed migration does not prune obsolete paths or write the completion flag");
+            await vm.StartStopCommand.ExecuteAsync(null);
+        }
+
+        await settings.LoadAsync();
+        var directoryKey = ProcessPathRules.DirectoryKey(install);
+        using (var vm = new MainViewModel(state, new RoutingManager(new ProcessRouter(backend), state), settings, catalog))
+        {
+            check(await vm.StartIfConfiguredAsync() && state.Settings.DataVersion == 1 &&
+                  backend.LastRequest!.DirectoryPaths.SequenceEqual([install]) &&
+                  backend.LastRequest.ExecutablePaths.SequenceEqual([shared]) &&
+                  backend.ActiveRules[directoryKey] == key && backend.ActiveRules[shared] == key,
+                "retry converts the missing version subtree before auto-start and retains external EXEs");
+            check(await File.ReadAllTextAsync(settings.FileFullName + ".bak") == legacy,
+                "automatic startup keeps the original pre-upgrade backup");
+            var row = vm.FilteredApps.Single();
+            var updated = Path.Combine(Directory.CreateDirectory(Path.Combine(install, "different-build")).FullName, "git.exe");
+            await File.WriteAllTextAsync(updated, "new helper");
+            row.IsExpanded = true;
+            await vm.ShowApplicationDetailsAsync(row);
+            check(row.Executables.Any(file => file.FullPath == updated) && backend.ActiveRules.Count == 2,
+                "the application preview refreshes independently of the installed directory rule");
+            var previous = await File.ReadAllTextAsync(settings.FileFullName);
+            backend.BeforeAdd = _ => throw new IOException("rejected rule set");
+            await vm.ChangeGroupPathAsync(row, auxiliary, directory: true, remove: false);
+            check(backend.ActiveRules.Count == 2 && row.RuleGroup!.RoutingRule!.Directories.Count == 1 &&
+                  previous == await File.ReadAllTextAsync(settings.FileFullName),
+                "failed live directory addition keeps active, displayed and persisted rules unchanged");
+            backend.BeforeAdd = null;
+            await vm.ChangeGroupPathAsync(row, auxiliary, directory: true, remove: false);
+            check(backend.ActiveRules[ProcessPathRules.DirectoryKey(auxiliary)] == key,
+                "the same group accepts an independent auxiliary directory during a session");
+            await vm.StartStopCommand.ExecuteAsync(null);
+        }
+
+        await settings.LoadAsync();
+        var before = await File.ReadAllTextAsync(settings.FileFullName);
+        using (var vm = new MainViewModel(state, new RoutingManager(new ProcessRouter(backend), state), settings, catalog))
+        {
+            await vm.InitializeAsync();
+            check(vm.FilteredApps.Single().RuleGroup!.RoutingRule!.Directories.SequenceEqual([install, auxiliary]) &&
+                  await File.ReadAllTextAsync(settings.FileFullName) == before,
+                "the second startup reads saved scopes directly without rerunning conversion");
+            await vm.StartIfConfiguredAsync();
+            var moved = Path.Combine(fixture, "Relocated");
+            Directory.Move(install, moved);
+            catalog.Discover = _ => Task.FromResult(new List<InstalledApp> { Discover(moved) });
+            backend.BeforeAdd = _ => throw new IOException("rejected relocation");
+            await vm.RefreshAppsCommand.ExecuteAsync(null);
+            check(backend.ActiveRules.ContainsKey(directoryKey) && vm.FilteredApps.Single().InstallPath == install,
+                "a failed hot relocation leaves the original application selected and active");
+            backend.BeforeAdd = null;
+            await vm.RefreshAppsCommand.ExecuteAsync(null);
+            var movedRow = vm.FilteredApps.Single();
+            check(!backend.ActiveRules.ContainsKey(directoryKey) && movedRow.IsSelected && movedRow.InstallPath == moved &&
+                  backend.ActiveRules[ProcessPathRules.DirectoryKey(moved)] == movedRow.SourceKey &&
+                  backend.ActiveRules[ProcessPathRules.DirectoryKey(auxiliary)] == movedRow.SourceKey &&
+                  backend.ActiveRules[shared] == movedRow.SourceKey,
+                "relocation replaces the install root and keeps auxiliary scopes in the same logical group");
+            await vm.ChangeGroupPathAsync(movedRow, auxiliary, directory: true, remove: true);
+            check(!backend.ActiveRules.ContainsKey(ProcessPathRules.DirectoryKey(auxiliary)) &&
+                  backend.ActiveRules.Count == 2, "live directory removal keeps the other rules");
+            await vm.StartStopCommand.ExecuteAsync(null);
+            Directory.Move(moved, install);
+        }
+
+        var skipped = NewState("skipped");
+        var skippedStore = new SettingsStore(skipped);
+        Directory.CreateDirectory(Path.GetDirectoryName(skippedStore.FileFullName)!);
+        await File.WriteAllTextAsync(skippedStore.FileFullName, legacy);
+        await skippedStore.LoadAsync();
+        check(skipped.Settings.DataVersion == 0 && skipped.Settings.Routing.ApplicationRules[key].Directories.Count == 0 &&
+              skipped.Settings.Routing.ApplicationRules[key].Executables.SequenceEqual([obsolete, shared]),
+            "ordinary profile reading keeps exact legacy paths independently of the one-release conversion");
+        skipped.Settings.DataVersion = 1;
+        catalog.Discover = _ => Task.FromResult(new List<InstalledApp> { Discover(install) });
+        using var exact = new MainViewModel(skipped, new RoutingManager(new ProcessRouter(backend), skipped), skippedStore, catalog);
+        check(await exact.StartIfConfiguredAsync() && backend.ActiveRules.Keys.SequenceEqual([shared]),
+            "without the migration entry point the legacy profile uses exact paths");
+        await exact.StartStopCommand.ExecuteAsync(null);
+    }
+
+    private static async Task CheckManualRuleMigrationAsync(string root, Action<bool, string> check)
+    {
+        var fixture = Directory.CreateDirectory(Path.Combine(root, "manual-migration")).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(fixture, "folder")).FullName;
+        var fixedRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixed")).FullName;
+        var helpers = Directory.CreateDirectory(Path.Combine(fixture, "helpers")).FullName;
+        var shared = Directory.CreateDirectory(Path.Combine(fixture, "shared")).FullName;
+        var primary = Path.Combine(fixture, "main.exe");
+        var exact = Path.Combine(fixture, "standalone.exe");
+        var helper = Path.Combine(helpers, "worker.exe");
+        var single = Path.Combine(fixedRoot, "single.exe");
+        var folderFile = Path.Combine(folder, "nested.exe");
+        var sharedFile = Path.Combine(shared, "app.exe");
+        foreach (var path in new[] { primary, exact, helper, single, folderFile, sharedFile })
+            await File.WriteAllTextAsync(path, "test");
+        var state = new ApplicationState(root, primary, Path.Combine(fixture, "profile"));
+        var store = new SettingsStore(state);
+        var routing = state.Settings.Routing;
+        routing.ManualApplicationTargets["directory|" + folder] = null;
+        routing.ManualApplicationTargets["directory|" + fixedRoot] = [single];
+        routing.ManualApplicationTargets["file|" + primary] = null;
+        routing.ApplicationLaunch["file|" + primary] = new ApplicationLaunchPreferences { RoutingDirectory = helpers };
+        routing.ManualApplicationTargets["file|" + exact] = null;
+        routing.ApplicationDirectories.Add(shared);
+        routing.SelectedApplicationIdentities[shared] = ["shared-id"];
+        await LoadPathProfileAsync(store, state.Settings, new()
+        {
+            ["directory|" + folder] = [folderFile],
+            ["directory|" + fixedRoot] = [single],
+            ["file|" + primary] = [primary, helper],
+            ["file|" + exact] = [exact],
+            ["app|" + shared] = [sharedFile]
+        });
+        var catalog = new FakeDiscovery
+        {
+            Discover = _ => Task.FromResult(new List<InstalledApp>
+            {
+                new() { Name = "Shared", InstallPath = shared, ExePath = sharedFile, IdentityKeys = { "shared-id" } }
+            })
+        };
+        var backend = new FakeBackend();
+        using var vm = new MainViewModel(state, new RoutingManager(new ProcessRouter(backend), state), store, catalog);
+        check(await vm.StartIfConfiguredAsync() && backend.LastRequest!.DirectoryPaths
+                  .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals([folder, helpers]) &&
+              backend.LastRequest.ExecutablePaths.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                  .SetEquals([primary, exact, single, sharedFile]),
+            "migration distinguishes a whole folder, file plus directory, fixed list, exact file and unconfirmed install");
+        var row = vm.FilteredApps.Single(item => item.InstallPath == folder);
+        var extra = Path.Combine(fixture, "extra.exe");
+        await File.WriteAllTextAsync(extra, "extra");
+        await vm.ChangeGroupPathAsync(row, extra, directory: false, remove: false);
+        check(backend.ActiveRules[extra] == row.SourceKey &&
+              backend.ActiveRules[ProcessPathRules.DirectoryKey(folder)] == row.SourceKey,
+            "an extra exact EXE belongs to the selected directory group");
+        await vm.ChangeGroupPathAsync(row, extra, directory: false, remove: true);
+        check(!backend.ActiveRules.ContainsKey(extra) && row.IsSelected,
+            "removing an extra exact path preserves its directory group");
+        await vm.StartStopCommand.ExecuteAsync(null);
+    }
+
     private static async Task CheckApplicationRelocationAsync(string root, Action<bool, string> check)
     {
         const string displayName = "Same application name";
@@ -728,7 +969,8 @@ internal static class InteractionChecks
             await original.SetApplicationSelectedAsync(row, true);
             var group = original.ProcessGroups.Single();
             originalSourceKey = group.SourceKey;
-            group.Processes.Remove(group.Processes.Single(process => process.FileName == extraName));
+            check(group.Processes.All(process => process.FileName != extraName),
+                "an installation with an unconfirmed root defaults to its declared executable");
             group.Processes.Add(new ProcessEntry { FullPath = externalExecutable });
             await original.SaveSettingsAsync();
         }
@@ -747,11 +989,11 @@ internal static class InteractionChecks
 
         var rejected = new ApplicationState(root, state.ExecutablePath, Path.Combine(fixture, "rejected-settings"));
         rejected.Settings.Routing.ApplicationDirectories.Add(originalDirectory);
-        rejected.Settings.Routing.ProcessGroups[originalSourceKey] = [ExecutableIn(originalDirectory, primaryName)];
         rejected.Settings.Routing.SelectedApplicationIdentities[originalDirectory] = [stableIdentity];
         rejected.Settings.Routing.SelectedApplicationExecutableNames[originalDirectory] = primaryName;
         var rejectedStore = new SettingsStore(rejected);
-        await rejectedStore.SaveOrThrowAsync();
+        await LoadPathProfileAsync(rejectedStore, rejected.Settings,
+            new() { [originalSourceKey] = [ExecutableIn(originalDirectory, primaryName)] });
         catalog.Discover = _ => Task.FromResult(new List<InstalledApp>
         {
             AppIn(updatedDirectory, stableIdentity, replacementName)
@@ -765,7 +1007,7 @@ internal static class InteractionChecks
         }
         await rejectedStore.LoadAsync();
         check(rejected.Settings.Routing.ApplicationDirectories.Count == 0 &&
-              rejected.Settings.Routing.ProcessGroups.Count == 0 &&
+              rejected.Settings.Routing.ApplicationRules.Count == 0 &&
               rejected.Settings.Routing.SelectedApplicationIdentities.Count == 0 &&
               rejected.Settings.Routing.SelectedApplicationExecutableNames.Count == 0,
             "a mismatched primary executable leaves no stale automatic rule once every original executable is missing");
@@ -801,9 +1043,9 @@ internal static class InteractionChecks
         var persistedStore = new SettingsStore(persisted);
         await persistedStore.LoadAsync();
         check(persisted.Settings.Routing.ApplicationDirectories.SequenceEqual([updatedDirectory], StringComparer.OrdinalIgnoreCase) &&
-              persisted.Settings.Routing.ProcessGroups.Count == 1 &&
-              persisted.Settings.Routing.ProcessGroups.TryGetValue(relocated.SourceKey, out var savedPaths) &&
-              savedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected) &&
+              persisted.Settings.Routing.ApplicationRules.Count == 1 &&
+              persisted.Settings.Routing.ApplicationRules.TryGetValue(relocated.SourceKey, out var savedPaths) &&
+              savedPaths.Executables.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected) &&
               persisted.Settings.Routing.SelectedApplicationIdentities.Count == 1 &&
               persisted.Settings.Routing.SelectedApplicationIdentities.ContainsKey(updatedDirectory) &&
               persisted.Settings.Routing.SelectedApplicationExecutableNames.Count == 1 &&
@@ -843,9 +1085,8 @@ internal static class InteractionChecks
         async Task RestoreLegacyFixtureAsync()
         {
             state.Settings.Routing.ApplicationDirectories = [oldPath];
-            state.Settings.Routing.ProcessGroups[$"app|{oldPath}"] = [Path.Combine(oldPath, executableName)];
-            await store.SaveOrThrowAsync();
-            await store.LoadAsync();
+            await LoadPathProfileAsync(store, state.Settings,
+                new() { [$"app|{oldPath}"] = [Path.Combine(oldPath, executableName)] });
         }
         await RestoreLegacyFixtureAsync();
 
@@ -868,7 +1109,7 @@ internal static class InteractionChecks
                 "neither versioned folder is selected when a legacy path-only rule matches two registered executables");
         }
         await store.LoadAsync();
-        check(state.Settings.Routing.ApplicationDirectories.Count == 0 && state.Settings.Routing.ProcessGroups.Count == 0,
+        check(state.Settings.Routing.ApplicationDirectories.Count == 0 && state.Settings.Routing.ApplicationRules.Count == 0,
             "an ambiguous legacy rule is removed when its original executable is gone");
 
         await RestoreLegacyFixtureAsync();
@@ -903,14 +1144,16 @@ internal static class InteractionChecks
         var survivingGroup = $"app|{survivingDirectory}";
         var removedGroup = $"app|{removedDirectory}";
         state.Settings.Routing.ApplicationDirectories = [survivingDirectory, removedDirectory];
-        state.Settings.Routing.ProcessGroups[survivingGroup] = [survivingExecutable, removedSibling];
-        state.Settings.Routing.ProcessGroups[removedGroup] = [removedExecutable];
         state.Settings.Routing.SelectedApplicationIdentities[survivingDirectory] = [survivingIdentity];
         state.Settings.Routing.SelectedApplicationIdentities[removedDirectory] = ["appx|TestPublisher.Removed|Main"];
         state.Settings.Routing.SelectedApplicationExecutableNames[survivingDirectory] = "primary.exe";
         state.Settings.Routing.SelectedApplicationExecutableNames[removedDirectory] = "gone.exe";
         state.Settings.Routing.ManualApplicationTargets[manualTarget] = null;
-        await store.SaveOrThrowAsync();
+        await LoadPathProfileAsync(store, state.Settings, new()
+        {
+            [survivingGroup] = [survivingExecutable, removedSibling],
+            [removedGroup] = [removedExecutable]
+        });
 
         var catalog = new FakeDiscovery
         {
@@ -937,9 +1180,9 @@ internal static class InteractionChecks
         await store.LoadAsync();
         var routing = state.Settings.Routing;
         check(routing.ApplicationDirectories.SequenceEqual([survivingDirectory]) &&
-              routing.ProcessGroups.Count == 1 &&
-              routing.ProcessGroups.TryGetValue(survivingGroup, out var survivingPaths) &&
-              survivingPaths.SequenceEqual([survivingExecutable]) &&
+              routing.ApplicationRules.Count == 1 &&
+              routing.ApplicationRules.TryGetValue(survivingGroup, out var survivingPaths) &&
+              survivingPaths.Executables.SequenceEqual([survivingExecutable]) &&
               routing.SelectedApplicationIdentities.Keys.SequenceEqual([survivingDirectory]) &&
               routing.SelectedApplicationExecutableNames.Keys.SequenceEqual([survivingDirectory]),
             "startup saves the surviving application paths and removes the absent app's stale rule and metadata");
@@ -1007,8 +1250,8 @@ internal static class InteractionChecks
               viewModel.FilteredApps.Single(row => row.SourceKey == selectedRow.SourceKey).IsSelected &&
               savedWhileRunning.ManualApplicationTargets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase)
                   .SetEquals([keptFolderKey, selectedRow.SourceKey]) &&
-              savedWhileRunning.ProcessGroups.TryGetValue(selectedRow.SourceKey, out var activePaths) &&
-              activePaths.SequenceEqual([selectedFile]) && backend.IsActive,
+              savedWhileRunning.ApplicationRules.TryGetValue(selectedRow.SourceKey, out var activePaths) &&
+              activePaths.Executables.SequenceEqual([selectedFile]) && backend.IsActive,
             "refresh during routing removes missing unchecked manual targets and keeps the checked rule active");
 
         await viewModel.StartStopCommand.ExecuteAsync(null);
@@ -1016,7 +1259,7 @@ internal static class InteractionChecks
         var savedAfterStop = await ReadSavedRoutingAsync();
         check(!backend.IsActive && viewModel.FilteredApps.Single().SourceKey == keptFolderKey &&
               savedAfterStop.ManualApplicationTargets.Keys.SequenceEqual([keptFolderKey]) &&
-              savedAfterStop.ProcessGroups.Count == 0,
+              savedAfterStop.ApplicationRules.Count == 0,
             "stopping routing cleans the checked manual target that went missing and keeps the existing empty folder");
     }
 
@@ -1094,6 +1337,7 @@ internal sealed class FakeBackend : IRoutingBackend
     public Func<CancellationToken, Task>? BeforeRemove { get; set; }
     public List<string> AddedPaths { get; } = [];
     public List<string> RemovedPaths { get; } = [];
+    public Dictionary<string, string> ActiveRules { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool FailStop { get; set; }
     public async Task StartAsync(RoutingRequest request, CancellationToken cancellationToken)
     {
@@ -1101,6 +1345,7 @@ internal sealed class FakeBackend : IRoutingBackend
         LastRequest = request;
         if (BeforeStart is { } beforeStart)
             await beforeStart(cancellationToken);
+        ActiveRules = new(request.RuleOwners, StringComparer.OrdinalIgnoreCase);
         IsActive = true;
     }
     public Task StopAsync()
@@ -1114,6 +1359,16 @@ internal sealed class FakeBackend : IRoutingBackend
         if (BeforeAdd is { } beforeAdd)
             await beforeAdd(cancellationToken);
         AddedPaths.AddRange(paths);
+    }
+    public async Task ReplaceRulesAsync(IReadOnlyDictionary<string, string> rules, CancellationToken cancellationToken)
+    {
+        var added = rules.Keys.Except(ActiveRules.Keys, StringComparer.OrdinalIgnoreCase).ToArray();
+        var removed = ActiveRules.Keys.Except(rules.Keys, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (added.Length > 0 && BeforeAdd != null) await BeforeAdd(cancellationToken);
+        if (removed.Length > 0 && BeforeRemove != null) await BeforeRemove(cancellationToken);
+        AddedPaths.AddRange(added);
+        RemovedPaths.AddRange(removed);
+        ActiveRules = new(rules, StringComparer.OrdinalIgnoreCase);
     }
     public async Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
     {

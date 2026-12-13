@@ -27,7 +27,7 @@ internal static class CrashReporter
             var assembly = typeof(CrashReporter).Assembly;
             var executable = Environment.ProcessPath ?? assembly.Location;
             var dataDirectory = ApplicationData.Resolve(Path.GetDirectoryName(executable) ?? AppContext.BaseDirectory,
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), PackageInstallation.LocalStateDirectory);
             using var process = Process.GetCurrentProcess();
             new CrashLogFiles(dataDirectory).Write(process.Id, process.StartTime.ToFileTimeUtc(), DateTimeOffset.Now,
                 ApplicationVersion.FromAssembly(assembly).CompactText, source, error?.ToString() ?? "No exception details.");

@@ -152,6 +152,28 @@ string ReadDnsQuestion(string_view packet)
 	return {};
 }
 
+void WriteRuleMatch(ENDPOINT_ID id, DWORD processId, const wstring& processName,
+	const wchar_t* source, const wstring& target) noexcept
+{
+	try
+	{
+		wstring line = L"[Redirector][EventHandler][";
+		line += target.empty() ? L"udpCreated" : L"tcpConnectRequest";
+		line += L"][" + to_wstring(id) + L"][" + to_wstring(processId) + L"]";
+		if (!target.empty()) line += L"[target " + target + L"]";
+		line += L"[match ";
+		line += source;
+		line += L"] " + processName + L"\n";
+		// One UTF-8 write keeps concurrent connections and non-ASCII paths intact.
+		string bytes(line.size() * 3, '\0');
+		const auto length = WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()),
+			bytes.data(), static_cast<int>(bytes.size()), nullptr, nullptr);
+		DWORD written = 0;
+		if (length > 0) WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes.data(), length, &written, nullptr);
+	}
+	catch (...) { /* Logging must not interfere with the connection. */ }
+}
+
 void WriteTrafficObservation(const char* kind, ENDPOINT_ID id, DWORD processId,
 	const wstring& processName, const SOCKADDR_IN6& target, const char* protocol, const string& host) noexcept
 {

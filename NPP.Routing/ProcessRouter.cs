@@ -8,6 +8,8 @@ public interface IRoutingBackend
     Task StartAsync(RoutingRequest request, CancellationToken cancellationToken);
     Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken);
     Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken);
+    Task ReplaceRulesAsync(IReadOnlyDictionary<string, string> rules, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("当前分流后端不支持替换规则。");
     Task StopAsync();
     TrafficSnapshot ReadTraffic();
     IReadOnlyList<RuleDownload> ReadRuleDownloads() => [];
@@ -30,7 +32,8 @@ public sealed class ProcessRouter(IRoutingBackend backend)
             try
             {
                 await backend.StartAsync(request, cancellationToken);
-                Log.Debug("Process routing started for {Count} executable paths", request.ExecutablePaths.Count);
+                Log.Debug("Process routing started with {Files} exact paths and {Directories} directories",
+                    request.ExecutablePaths.Count, request.DirectoryPaths.Count);
             }
             catch (Exception startError)
             {
@@ -57,6 +60,25 @@ public sealed class ProcessRouter(IRoutingBackend backend)
 
     public Task RemoveExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
         UpdateExecutablePathsAsync(paths, backend.RemoveExecutablePathsAsync, cancellationToken);
+
+    public async Task ReplaceRulesAsync(IReadOnlyDictionary<string, string> rules, CancellationToken cancellationToken = default)
+    {
+        var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, owner) in rules)
+        {
+            var key = Path.EndsInDirectorySeparator(path)
+                ? ProcessPathRules.DirectoryKey(path)
+                : ProcessPathRules.NormalizeExecutable(path);
+            normalized.TryAdd(key, owner);
+        }
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!backend.IsActive) throw new InvalidOperationException("分流已停止。");
+            await backend.ReplaceRulesAsync(normalized, cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
 
     private async Task UpdateExecutablePathsAsync(IReadOnlyList<string> paths,
         Func<IReadOnlyList<string>, CancellationToken, Task> update, CancellationToken cancellationToken)

@@ -17,6 +17,9 @@
     <ClCompile Include="EventHandler.cpp">
       <Filter>Source</Filter>
     </ClCompile>
+    <ClCompile Include="ProcessEvents.cpp">
+      <Filter>Source</Filter>
+    </ClCompile>
     <ClCompile Include="IPEventHandler.cpp">
       <Filter>Source</Filter>
     </ClCompile>
@@ -41,6 +44,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="EventHandler.h">
+      <Filter>Header</Filter>
+    </ClInclude>
+    <ClInclude Include="ProcessRules.h">
       <Filter>Header</Filter>
     </ClInclude>
     <ClInclude Include="IPEventHandler.h">

@@ -16,10 +16,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Serilog" Version="2.12.0" />
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
-    <PackageReference Include="WindowsFirewallHelper" Version="2.2.0.86" />
     <Content Include="Native\Redirector\bin\$(Configuration)\Redirector.bin"
              Link="Redirector.bin" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Native\DriverHost\bin\$(Configuration)\NPP.DriverHost.exe"
+             Link="NPP.DriverHost.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Native\Redirector\static\nfapi.dll"
              Link="nfapi.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Native\Redirector\static\nfdriver.sys"

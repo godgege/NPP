@@ -2,6 +2,7 @@
 
 #include "DNSHandler.h"
 #include "TCPHandler.h"
+#include "ProcessRules.h"
 
 extern bool filterParent;
 extern bool filterTCP;
@@ -13,27 +14,20 @@ extern bool dnsOnly;
 extern vector<wstring> bypassList;
 extern vector<wstring> handleList;
 
-extern USHORT tcpListen;
-
 DWORD CurrentID = 0;
+atomic<shared_ptr<const ProcessRules>> compiledHandleRules;
 
 namespace
 {
 	constexpr size_t MaxProcessTreeDepth = 32;
 	atomic_bool callbackShutdown = true;
 	atomic_uint callbackCount = 0;
-	struct CompiledRule
-	{
-		wregex pattern;
-		DownloadCounter downloads = make_shared<atomic_ullong>(0);
-	};
-
-	atomic<shared_ptr<const vector<CompiledRule>>> compiledHandleRules;
+	shared_ptr<const ProcessRules> pendingPathRules;
 	mutex ruleUpdateLock;
 
 	CompiledRule CompileRule(const wchar_t* pattern)
 	{
-		return { wregex(pattern, regex_constants::ECMAScript | regex_constants::icase) };
+		return { {}, {}, wregex(pattern, regex_constants::ECMAScript | regex_constants::icase) };
 	}
 
 	void LeaveCallback()
@@ -128,7 +122,10 @@ bool UDPContext::Send(PSOCKADDR_IN6 target, const char* buffer, int length, PNF_
 		return false;
 	if (!remote.IsReady() && !remote.CreateUDP())
 		return false;
+	if (remote.Send(target, buffer, length) != length)
+		return false;
 
+	// Establish the outbound flow before polling for its replies.
 	if (!receiveThread.joinable())
 	{
 		try
@@ -146,8 +143,6 @@ bool UDPContext::Send(PSOCKADDR_IN6 target, const char* buffer, int length, PNF_
 		}
 	}
 
-	if (remote.Send(target, buffer, length) != length)
-		return false;
 	const auto targetLength = target->sin6_family == AF_INET ? sizeof(SOCKADDR_IN) : sizeof(SOCKADDR_IN6);
 	if (!lastLoggedTarget || memcmp(&*lastLoggedTarget, target, targetLength) != 0)
 	{
@@ -236,7 +231,10 @@ wstring GetProcessName(DWORD id)
 		return L"System";
 	}
 
-	wchar_t name[MAX_PATH];
+	wstring image;
+	FILETIME created{};
+	if (TryGetProcessIdentity(id, image, created)) return image;
+	wchar_t name[MAX_PATH]{};
 	if (!nf_getProcessNameFromKernel(id, name, MAX_PATH))
 	{
 		if (!nf_getProcessNameW(id, name, MAX_PATH))
@@ -246,46 +244,13 @@ wstring GetProcessName(DWORD id)
 	}
 
 	wchar_t data[MAX_PATH];
-	if (GetLongPathNameW(name, data, MAX_PATH))
+	auto length = GetLongPathNameW(name, data, MAX_PATH);
+	if (length && length < MAX_PATH)
 	{
 		return data;
 	}
 
 	return name;
-}
-
-bool TryGetProcessIdentity(DWORD id, wstring& name, FILETIME& creationTime)
-{
-	auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
-	if (process == NULL)
-		return false;
-
-	FILETIME exitTime{};
-	FILETIME kernelTime{};
-	FILETIME userTime{};
-	if (!GetProcessTimes(process, &creationTime, &exitTime, &kernelTime, &userTime))
-	{
-		CloseHandle(process);
-		return false;
-	}
-
-	DWORD pathLength = 32768;
-	vector<wchar_t> path(pathLength);
-	if (!QueryFullProcessImageNameW(process, 0, path.data(), &pathLength))
-	{
-		CloseHandle(process);
-		return false;
-	}
-
-	CloseHandle(process);
-	name.assign(path.data(), pathLength);
-
-	vector<wchar_t> longPath(32768);
-	auto longPathLength = GetLongPathNameW(name.c_str(), longPath.data(), static_cast<DWORD>(longPath.size()));
-	if (longPathLength > 0 && longPathLength < static_cast<DWORD>(longPath.size()))
-		name.assign(longPath.data(), longPathLength);
-
-	return true;
 }
 
 bool checkBypassName(const wstring& name)
@@ -301,15 +266,41 @@ bool checkBypassName(const wstring& name)
 	return false;
 }
 
-DownloadCounter matchHandleName(const vector<CompiledRule>& rules, const wstring& name)
+bool eh_set_path_rules(const wchar_t* const* paths, const wchar_t* const* owners, size_t count, bool live)
 {
-	for (const auto& rule : rules)
+	CallbackGuard guard;
+	if (live != static_cast<bool>(guard) || (count && (!paths || !owners))) return false;
+	try
 	{
-		if (regex_search(name, rule.pattern))
-			return rule.downloads;
+		lock_guard lock(ruleUpdateLock);
+		auto current = compiledHandleRules.load();
+		auto updated = make_shared<ProcessRules>();
+		updated->reserve(count);
+		for (size_t i = 0; i < count; ++i)
+		{
+			if (!paths[i] || !owners[i]) return false;
+			CompiledRule rule{ paths[i], owners[i], nullopt };
+			if (rule.path.size() < 3 || (!rule.Directory() &&
+				(rule.path.size() < 5 || !EqualPath(wstring_view(rule.path).substr(rule.path.size() - 4), L".exe"))))
+				return false;
+			if (live && current)
+			{
+				for (const auto& previous : *current)
+				{
+					if (EqualPath(previous.path, rule.path) && EqualPath(previous.owner, rule.owner))
+					{
+						rule.downloads = previous.downloads;
+						break;
+					}
+				}
+			}
+			updated->push_back(move(rule));
+		}
+		if (live) compiledHandleRules.store(move(updated));
+		else pendingPathRules = move(updated);
+		return true;
 	}
-
-	return {};
+	catch (const exception&) { return false; }
 }
 
 size_t eh_read_downloads(ULONG64* values, size_t capacity)
@@ -388,15 +379,25 @@ bool eh_remove_rules(const size_t* indexes, size_t count)
 	}
 }
 
-DownloadCounter findHandleRule(DWORD id, const wstring& name)
+DownloadCounter findHandleRule(DWORD id, const wstring& name, const wchar_t*& source)
 {
 	const auto rules = compiledHandleRules.load();
 	if (!rules || rules->empty()) return {};
-	if (auto rule = matchHandleName(*rules, name))
-		return rule;
+	if (auto rule = MatchProcess(*rules, name))
+	{
+		source = rule->Directory() ? L"directory" : L"exact";
+		return rule->downloads;
+	}
 
 	if (!filterParent)
 		return {};
+
+	source = L"inherited";
+	wstring currentName;
+	FILETIME currentCreationTime{};
+	if (!TryGetProcessIdentity(id, currentName, currentCreationTime)) return {};
+	auto created = CreationKey(currentCreationTime);
+	if (auto inherited = processOwnership.Inherited(id, created, *rules)) return inherited;
 
 	PROCESSENTRY32W PE;
 	memset(&PE, 0, sizeof(PROCESSENTRY32W));
@@ -421,11 +422,6 @@ DownloadCounter findHandleRule(DWORD id, const wstring& name)
 
 	set<DWORD> visitedProcessIds{ id };
 	auto currentId = id;
-	wstring currentName;
-	FILETIME currentCreationTime{};
-	if (!TryGetProcessIdentity(currentId, currentName, currentCreationTime))
-		return {};
-
 	for (size_t depth = 0; depth < MaxProcessTreeDepth; depth++)
 	{
 		auto parentEntry = parentByProcessId.find(currentId);
@@ -442,8 +438,13 @@ DownloadCounter findHandleRule(DWORD id, const wstring& name)
 			CompareFileTime(&parentCreationTime, &currentCreationTime) > 0)
 			break;
 
-		if (auto rule = matchHandleName(*rules, parentName))
-			return rule;
+		const auto* rule = MatchProcess(*rules, parentName);
+		auto token = rule ? rule->downloads : processOwnership.Inherited(parentId, CreationKey(parentCreationTime), *rules);
+		if (token)
+		{
+			processOwnership.Remember(id, created, token);
+			return token;
+		}
 
 		currentId = parentId;
 		currentCreationTime = parentCreationTime;
@@ -460,8 +461,9 @@ bool eh_init()
 	UNMATCHED_UDP = 0;
 	try
 	{
-		auto rules = make_shared<vector<CompiledRule>>();
-		rules->reserve(handleList.size());
+		auto rules = make_shared<ProcessRules>();
+		if (pendingPathRules) *rules = *pendingPathRules;
+		rules->reserve(rules->size() + handleList.size());
 		for (const auto& rule : handleList)
 			rules->push_back(CompileRule(rule.c_str()));
 		compiledHandleRules.store(move(rules));
@@ -484,6 +486,7 @@ bool eh_init()
 		return false;
 	}
 
+	if (filterParent) StartProcessTracking();
 	callbackShutdown.store(false, memory_order_release);
 	return true;
 }
@@ -516,6 +519,7 @@ void eh_free()
 
 	DNSHandler::FREE();
 	TCPHandler::FREE();
+	if (filterParent) StopProcessTracking();
 	compiledHandleRules.store(nullptr);
 
 	UP = 0;
@@ -561,7 +565,8 @@ void tcpConnectRequest(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 		return;
 	}
 
-	auto downloads = findHandleRule(info->processId, processName);
+	const wchar_t* source = nullptr;
+	auto downloads = findHandleRule(info->processId, processName, source);
 	if (!downloads)
 	{
 		nf_tcpDisableFiltering(id);
@@ -588,25 +593,30 @@ void tcpConnectRequest(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
 	SOCKADDR_IN6 remote;
 	memcpy(&remote, info->remoteAddress, sizeof(SOCKADDR_IN6));
 
+	const auto port = TCPHandler::CreateHandler(id, info->processId, client, remote, processName, move(downloads));
+	if (!port)
+	{
+		info->filteringFlag |= NF_BLOCK;
+		return;
+	}
 	if (info->ip_family == AF_INET)
 	{
 		auto addr = (PSOCKADDR_IN)info->remoteAddress;
 		addr->sin_family = AF_INET;
 		addr->sin_addr.S_un.S_addr = htonl(INADDR_LOOPBACK);
-		addr->sin_port = tcpListen;
+		addr->sin_port = port;
 	}
 
 	if (info->ip_family == AF_INET6)
 	{
 		auto addr = (PSOCKADDR_IN6)info->remoteAddress;
 		IN6ADDR_SETLOOPBACK(addr);
-		addr->sin6_port = tcpListen;
+		addr->sin6_port = port;
 	}
 
 	// Connect indication alone does not report tcpClosed for redirected sockets.
 	info->filteringFlag |= NF_FILTER;
-	TCPHandler::CreateHandler(id, info->processId, client, remote, processName, move(downloads));
-	wcout << "[Redirector][EventHandler][tcpConnectRequest][" << id << "][" << info->processId << "][target " << ConvertIP((PSOCKADDR)&remote) << "] " << processName << endl;
+	WriteRuleMatch(id, info->processId, processName, source, ConvertIP((PSOCKADDR)&remote));
 }
 
 void tcpConnected(ENDPOINT_ID id, PNF_TCP_CONN_INFO info)
@@ -696,7 +706,8 @@ void udpCreated(ENDPOINT_ID id, PNF_UDP_CONN_INFO info)
 		return;
 	}
 
-	auto downloads = findHandleRule(info->processId, processName);
+	const wchar_t* source = nullptr;
+	auto downloads = findHandleRule(info->processId, processName, source);
 	if (!downloads)
 	{
 		if (dnsOnly) nf_udpDisableFiltering(id);
@@ -707,7 +718,7 @@ void udpCreated(ENDPOINT_ID id, PNF_UDP_CONN_INFO info)
 		return;
 	}
 
-	wcout << "[Redirector][EventHandler][udpCreated][" << id << "][" << info->processId << "] " << processName << endl;
+	WriteRuleMatch(id, info->processId, processName, source);
 
 	DNSHandler::Activate(id);
 	auto context = make_shared<UDPContext>(id, info->processId, move(processName), move(downloads));

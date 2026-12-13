@@ -3,13 +3,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using NPP.Models;
 
 namespace NPP.Services;
-
-internal sealed record ApplicationLaunchTarget(
-    string ExecutablePath,
-    string? AppUserModelId = null,
-    string? ShortcutPath = null);
 
 internal static class ApplicationLaunchService
 {

@@ -5,6 +5,7 @@
 ```json
 {
   "schemaVersion": 1,
+  "dataVersion": 1,
   "runAtStartup": true,
   "exitWhenClosed": true,
   "routing": {
@@ -18,24 +19,24 @@
       "dnsServer": "1.1.1.1:53"
     },
     "applicationDirectories": [],
-    "processGroups": {},
+    "applicationRules": {},
     "manualApplicationTargets": {}
   },
   "nodes": { "startWithNpp": false }
 }
 ```
 
-普通安装和直接运行使用 `%LOCALAPPDATA%\NPP\`。Velopack 便携版使用 `.portable` 标记所在的目录，与安装版数据隔离。v2rayN 的节点、订阅和配置仍保存在该数据目录下的 `clients/v2rayN/guiConfigs/`。
+MSIX 安装版把设置、日志、崩溃报告和 v2rayN 客户端数据写入当前用户的包 `LocalState`。同包更新保留这些数据，正常卸载由 Windows 一起移除包数据和清单注册的登录启动项。在「设置 → 通用 → 用户数据」可打开实际目录。`.appinstaller` 安装源的更新检查由 Windows 应用安装程序执行。
 
-MSI 的默认机器安装目录为 64 位 `Program Files\NPP`，也可以显式指定安装目录。交互卸载时可勾选“保留用户数据”，保留发起卸载的 Windows 用户的整个 `%LOCALAPPDATA%\NPP\` 目录，包含设置、日志、客户端缓存、节点和订阅。默认不勾选。静默卸载可给 `msiexec /x` 加上 `NPP_KEEP_DATA=1`，覆盖升级自动保留这些数据。通过免安装目录直接运行的 NPP 与安装版共用这份用户数据。带 `.portable` 标记的便携版使用独立目录。
+从旧 MSI 迁移时，先在旧版中关闭「开机自启动」并完全退出。MSIX 版首次启动会从旧的 `%LOCALAPPDATA%\NPP\` 复制 `data/settings.json`、备份和 v2rayN 的 `guiConfigs`、`guiBackups` 目录。确认应用规则、节点和订阅已迁入后，可通过原 MSI 卸载程序清理旧版及其数据。开发版直接运行时沿用旧数据目录，带 `.portable` 标记的便携目录使用独立数据。
 
 `routing.advanced.includeChildProcesses` 默认 `true`，同时代理所选程序启动的所有层级子进程，包括 git、Python、下载工具等，代理范围可能超出预期。可在“应用分流 → 分流设置 → 代理全部子进程”关闭；已有配置中保存的开关值保持不变。
 
-`routing.manualApplicationTargets` 保存手动添加的文件夹和 EXE，`routing.processGroups` 保存勾选项对应的 EXE 清单。取消勾选会保留手动条目。旧版从目录逐个选中的 EXE 会作为固定清单保留，再次勾选时继续使用原有范围。
+`routing.manualApplicationTargets` 保存手动添加的文件夹和 EXE。`routing.applicationRules` 按应用组保存多个目录和精确文件。每次读取由 `SettingsUpgrade.Read` 把旧的 `routing.processGroups` 转为统一规则，同一组以新规则为准。升级成功后只写 `applicationRules`。旧版逐个手选的 EXE 按原范围分流。取消勾选会保留手动条目。
 
 `routing.selectedApplicationIdentities` 和 `routing.selectedApplicationExecutableNames` 保存已勾选的已安装应用的发现标识和已识别的主 EXE 文件名。应用升级后更换目录时，NPP 先寻找唯一匹配的应用，再确认主 EXE 同名，之后用原有 EXE 清单恢复勾选。旧配置可用原清单中的 EXE 核对当前识别到的主 EXE。手动添加的路径按所选位置保存。
 
-加载或刷新应用列表时，NPP 会先尝试迁移规则，再从自动发现的应用规则中清除确认已不存在的 EXE 路径。没有剩余路径的旧规则会连同应用标识一起清除。手动添加的文件和文件夹也会在确认路径已不存在时清理，旧目录规则里仍存在的手选 EXE 会保留。文件仍存在或访问结果无法确认时会保留记录。运行中刷新可清理未勾选的失效手动条目，已勾选的规则在停止后重新查找再处理。
+首次启动在应用发现后、清理旧路径和自动分流前转换可确认的目录规则。数据升级由 [SettingsUpgrade.cs](SettingsUpgrade.cs) 按 `dataVersion` 顺序执行，`SettingsStore` 将数据和版本号一起原子保存。转换失败时按原规则运行，下次重试。新配置直接从当前数据版本开始。运行中刷新可更新已确认搬迁的目录规则，并清理失效的未勾选手动条目。原目录内更新时由目录规则直接匹配新进程。详见 [应用识别与分流规则](../../APPLICATION_ROUTING.md)。
 
 首次启动时，`ApplicationData` 只复制旧位置的设置和客户端数据，已有新文件不会被覆盖；成功后写入一次性导入标记。`SettingsUpgrade` 通过 JSON 字段读取旧扁平设置，不实例化旧配置类型。原内容保存在 `data/settings.pre-v1.json`，转换后立即写成当前格式。旧路径名和字段名仅用于这次导入，不作为运行时模型或备用模式。
 
@@ -53,4 +54,4 @@ NPP 每次启动会清理当前数据目录 `logging/` 中上次运行和旧版�
 
 旧版 `routing.useLocalhost` 在读取时一次性转换为实际代理地址，随后清除并不再写入。首页地址输入不再受此选项限制，保存其他分流设置也不会重置已填写的代理地址。
 
-读取与写入错误分别处理：转换或恢复时写入失败不会回退到旧备份，也不会替换当前内存设置；新结构缺少格式标记时不会被当成旧配置覆盖。自启设置失败回滚依据最近实际落盘的快照。数据复制在启动后台任务中执行，异常进入统一启动日志流程。
+数据复制在启动后台任务中执行，异常进入启动日志。MSIX 首次启动时依据导入的登录启动偏好初始化包启动项，以后设置页直接读取 Windows 记录的状态。用户或系统策略禁用的启动项遵循 Windows 的限制。启用「开机自启动」后，Windows 会在登录时请求启动 NPP。在默认 UAC 设置下，需要确认管理员提示才能继续。取消或让提示超时会跳过本次启动。

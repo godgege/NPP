@@ -84,6 +84,13 @@ try {
     $firstExecutable = Join-Path $firstOutput 'NPP\NPP.exe'
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($firstExecutable)) | Out-Null
     [IO.File]::WriteAllText($firstExecutable, 'running old build')
+    $portableZip = Join-Path $repositoryRoot 'NPP-portable-test.zip'
+    & (Join-Path $sourceRoot 'scripts\pack-portable.ps1') -PublishDirectory (Split-Path $firstExecutable) -OutputPath $portableZip
+    $portable = [IO.Compression.ZipFile]::OpenRead($portableZip)
+    try {
+        Check ($null -ne $portable.GetEntry('.portable') -and $null -ne $portable.GetEntry('NPP.cmd') -and
+            $null -ne $portable.GetEntry('current/NPP.exe') -and $null -eq $portable.GetEntry('Update.exe')) 'the portable ZIP keeps its isolated data layout without an external updater'
+    } finally { $portable.Dispose() }
     Check ($firstOutput -eq (Join-Path $repositoryRoot 'dist\1.1.10+29')) 'the output directory uses the configured informational version'
     $buildLease = Enter-NppBuildLock -RepositoryRoot $repositoryRoot
     try {
@@ -188,9 +195,8 @@ try {
             [IO.File]::WriteAllText((Join-Path $programRoot $file), 'fixture')
         }
         if (-not $IncompletePackage) {
-            [IO.File]::WriteAllText((Join-Path $buildRoot 'NPP-1.1.14.msi'), 'fixture')
-            [IO.File]::WriteAllText((Join-Path $buildRoot 'NPP-1.1.14-Portable.zip'), 'fixture')
-            [IO.File]::WriteAllText((Join-Path $buildRoot 'assets.stable.json'), '[]')
+            [IO.File]::WriteAllText((Join-Path $buildRoot 'NPP-x64-dev.msix'), 'fixture')
+            [IO.File]::WriteAllText((Join-Path $buildRoot '.portable'), '')
         }
         return (Join-Path $programRoot 'NPP.exe')
     }
@@ -238,6 +244,8 @@ try {
         Reject { New-BuildInfo -Version '1.1.10' -RequestedNumber $invalidNumber } "invalid build identity is rejected: $invalidNumber"
     }
     Reject { Get-VersionInfo -Value '..\outside' } 'invalid release versions cannot become output paths'
+    . (Join-Path $PSScriptRoot 'AppInstallerChecks.ps1')
+    Test-AppInstallerFeed -FeedScript (Join-Path $sourceRoot 'scripts\msix-feed.ps1') -Directory (Join-Path $repositoryRoot 'feed')
     [IO.File]::WriteAllText($fixtureVersionPath, $fixtureVersionXml.Replace('1.1.10+29', '1.1.10'))
     Reject { New-BuildInfo -Version '1.1.10' } 'a version without a configured build number cannot silently restart numbering'
     Write-Host "$passed build checks passed. Results: $repositoryRoot"

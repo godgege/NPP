@@ -16,6 +16,7 @@ $settingsPath = Join-Path $root 'data\settings.json'
 $results = Join-Path $SharedDirectory 'live-ui'
 $name = 'NPP Live Rule New App'
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\' + (Split-Path $root -Leaf)
+$originalRegistry = $registry + '-original'
 $checks = [ordered]@{}
 $npp = $null
 $server = $null
@@ -64,6 +65,19 @@ function Read-TcpPath([string] $Executable) {
     $probe.Prefix
 }
 
+function Read-FixtureSettings {
+    # Polling must allow the application's atomic file replacement to complete.
+    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    try { $stream = [IO.File]::Open($settingsPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share) }
+    catch [IO.IOException] { return }
+    try {
+        $reader = [IO.StreamReader]::new($stream)
+        try { $reader.ReadToEnd() | ConvertFrom-Json }
+        finally { $reader.Dispose() }
+    }
+    finally { $stream.Dispose() }
+}
+
 try {
     New-Item -ItemType Directory -Path $results, $fixture, $originalDirectory, $newDirectory, (Split-Path $settingsPath) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $SharedDirectory 'NPP') -Destination $app -Recurse
@@ -77,11 +91,23 @@ try {
     $ready = Wait-For { Get-Item -LiteralPath (Join-Path $fixture 'ready.json') -ErrorAction SilentlyContinue | Where-Object Length -gt 0 }
     if (-not $ready) { throw 'The SOCKS5 fixture did not start.' }
     $proxy = Get-Content -LiteralPath $ready.FullName -Raw | ConvertFrom-Json
+    # A fresh guest may not yet have a per-user Uninstall branch.
+    New-Item -Path $originalRegistry -Force | Out-Null
+    Set-ItemProperty -LiteralPath $originalRegistry -Name DisplayName -Value 'NPP Prior Installation'
+    Set-ItemProperty -LiteralPath $originalRegistry -Name InstallLocation -Value $originalDirectory
+    Set-ItemProperty -LiteralPath $originalRegistry -Name DisplayIcon -Value $original
+    $identity = 'registry-key:'
+    foreach ($part in @('HKEY_CURRENT_USER', 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', (Split-Path $originalRegistry -Leaf))) {
+        $identity += $part.Length.ToString() + ':' + $part
+    }
     $settings = @{
         schemaVersion = 1; runAtStartup = $false; checkUpdateWhenOpened = $false
         routing = @{
             autoStart = $true; proxyHost = '127.0.0.1'; proxyPort = [string]$proxy.SocksPort
-            processGroups = @{ "directory|$originalDirectory" = @($original) }
+            applicationDirectories = @($originalDirectory)
+            selectedApplicationIdentities = @{ $originalDirectory = @($identity) }
+            selectedApplicationExecutableNames = @{ $originalDirectory = 'OriginalProbe.exe' }
+            processGroups = @{ "app|$originalDirectory" = @((Join-Path $originalDirectory 'obsolete-build\Helper.exe')) }
             advanced = @{ enableUdp = $true; bypassLan = $false; includeChildProcesses = $false }
         }
         nodes = @{ startWithNpp = $false }
@@ -93,6 +119,9 @@ try {
     if (-not $window) { throw 'NPP did not create a window.' }
     $surface = [System.Windows.Automation.AutomationElement]::FromHandle($window)
     Assert-Check RoutingStarted ([bool](Wait-RoutingButton $stopLabel 30))
+    $converted = Wait-For { Read-FixtureSettings }
+    Assert-Check ConvertedBeforeAutoStart ($converted.dataVersion -eq 1 -and
+        $converted.routing.applicationRules.PSObject.Properties["app|$originalDirectory"].Value.directories -contains $originalDirectory)
     Assert-Check BeforeSelection ((Read-TcpPath $original) -eq 'PROXIED' -and (Read-TcpPath $added) -eq 'DIRECT')
 
     $search = Find-Control 'ApplicationSearch'
@@ -108,15 +137,21 @@ try {
     $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 
     $saved = Wait-For {
-        $persisted = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
-        $persisted.routing.processGroups.PSObject.Properties["app|$newDirectory"].Value -contains $added
+        $persisted = Read-FixtureSettings
+        if (-not $persisted) { return }
+        $persisted.routing.applicationRules.PSObject.Properties["app|$newDirectory"].Value.directories -contains $newDirectory
     }
     Assert-Check PersistedAfterClick ([bool]$saved)
     $box = Find-NewApp
-    Assert-Check CheckedWhileRunning (-not $box.Current.IsEnabled -and
+    Assert-Check CheckedWhileRunning ($box.Current.IsEnabled -and
         $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On' -and
         (Find-Control 'ToggleRouting').Current.Name -eq $stopLabel)
     Assert-Check AfterSelection ((Read-TcpPath $original) -eq 'PROXIED' -and (Read-TcpPath $added) -eq 'PROXIED')
+    $updatedDirectory = Join-Path $newDirectory 'new-build'
+    New-Item -ItemType Directory -Path $updatedDirectory | Out-Null
+    $updated = Join-Path $updatedDirectory 'Helper.exe'
+    Copy-Item -LiteralPath $added -Destination $updated
+    Assert-Check FirstConnectionAfterUpgrade ((Read-TcpPath $updated) -eq 'PROXIED')
 
     (Find-Control 'ToggleRouting').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $startButton = Wait-RoutingButton $startLabel
@@ -125,6 +160,30 @@ try {
     $startButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Assert-Check ReappliedOnRestart ([bool](Wait-RoutingButton $stopLabel) -and
         (Read-TcpPath $added) -eq 'PROXIED')
+
+    $relocated = Join-Path $root 'Relocated Probe'
+    $relocatedFile = Join-Path $relocated 'NewProbe.exe'
+    if ((Resolve-Path -LiteralPath $newDirectory).Path -ne (Join-Path $root 'New Probe')) { throw 'Unexpected fixture path.' }
+    [IO.Directory]::Move($newDirectory, $relocated)
+    Set-ItemProperty -LiteralPath $registry -Name InstallLocation -Value $relocated
+    Set-ItemProperty -LiteralPath $registry -Name DisplayIcon -Value $relocatedFile
+    $moved = Wait-For {
+        $persisted = Read-FixtureSettings
+        if (-not $persisted) { return }
+        $persisted.routing.applicationRules.PSObject.Properties["app|$relocated"].Value.directories -contains $relocated
+    } 40
+    Assert-Check LiveRootRelocation ([bool]$moved -and (Read-TcpPath $relocatedFile) -eq 'PROXIED')
+
+    (Find-Control 'ToggleRouting').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Assert-Check StoppedForRelaunch ([bool](Wait-RoutingButton $startLabel))
+    $null = $npp.CloseMainWindow()
+    if (-not $npp.WaitForExit(12000)) { throw 'First NPP process did not exit.' }
+    $npp = Start-Process -FilePath (Join-Path $app 'NPP.exe') -WorkingDirectory $app -PassThru
+    $window = Wait-For { $npp.Refresh(); if ($npp.MainWindowHandle -ne 0) { $npp.MainWindowHandle } } 30
+    if (-not $window) { throw 'NPP did not relaunch.' }
+    $surface = [System.Windows.Automation.AutomationElement]::FromHandle($window)
+    Assert-Check SecondLaunch ([bool](Wait-RoutingButton $stopLabel 30) -and
+        (Read-TcpPath $original) -eq 'PROXIED' -and (Read-TcpPath $relocatedFile) -eq 'PROXIED')
 }
 catch { $checks.Error = $_.ToString() + [Environment]::NewLine + $_.ScriptStackTrace }
 finally {
@@ -146,6 +205,7 @@ finally {
         if (-not $server.WaitForExit(5000)) { Stop-Process -Id $server.Id -Force }
     }
     if (Test-Path -LiteralPath $registry) { Remove-Item -LiteralPath $registry }
+    if (Test-Path -LiteralPath $originalRegistry) { Remove-Item -LiteralPath $originalRegistry }
     $checks | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $results 'checks.json') -Encoding UTF8
 }
 if ($checks.Values | Where-Object { $_ -ne $true }) { exit 1 }

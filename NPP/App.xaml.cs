@@ -30,7 +30,7 @@ public partial class App : Application
         var applicationDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory;
         Environment.CurrentDirectory = applicationDirectory;
         var dataDirectory = Configuration.ApplicationData.Resolve(applicationDirectory,
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), PackageInstallation.LocalStateDirectory);
         State = new ApplicationState(applicationDirectory, executable, dataDirectory);
         Services = ConfigureServices();
     }
@@ -43,13 +43,11 @@ public partial class App : Application
             {
                 InitializeLogging();
                 Configuration.ApplicationData.Prepare(State.ApplicationDirectory,
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                    PackageInstallation.GetLegacyProfileDirectory(), PackageInstallation.LocalStateDirectory);
             });
             await Services.GetRequiredService<SettingsStore>().LoadAsync();
             if (!State.Settings.Language.Equals("System", StringComparison.OrdinalIgnoreCase))
                 Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = State.Settings.Language;
-            try { Services.GetRequiredService<StartupRegistrationService>().Reconcile(State.Settings.RunAtStartup); }
-            catch (Exception exception) { Log.Warning(exception, "Unable to reconcile the Windows startup task"); }
         }
         catch (Exception exception)
         {
@@ -66,6 +64,8 @@ public partial class App : Application
         if (State.Settings.MinimizeWhenStarted) MainWindow.MinimizeToTray();
         else MainWindow.Activate();
         StartActivationListener();
+        try { await Services.GetRequiredService<StartupRegistrationService>().InitializeAsync(State); }
+        catch (Exception exception) { Log.Warning(exception, "Unable to initialize the package startup task"); }
         try { await MainWindow.RunStartupActionsAsync(); }
         catch (Exception exception)
         {
@@ -105,7 +105,6 @@ public partial class App : Application
         services.AddSingleton(provider => new EmbeddedV2rayNService(
             provider.GetRequiredService<NodeClientPaths>(), provider.GetRequiredService<V2rayNUpdateService>(), dispatcher));
         services.AddSingleton<ProxyConnectivityService>();
-        services.AddSingleton<VelopackUpdateService>();
         services.AddSingleton<StartupRegistrationService>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<IAppDiscoveryService, AppDiscoveryService>();

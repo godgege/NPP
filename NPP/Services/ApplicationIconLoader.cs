@@ -1,21 +1,21 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Windows.ApplicationModel.Resources;
 using NPP.Models;
 using Serilog;
 using Windows.ApplicationModel;
 
 namespace NPP.Services;
 
-internal readonly record struct ApplicationIconLocation(string Path, int Index);
-
 internal static partial class ApplicationIconLoader
 {
     private const int IconSize = 64;
     private static readonly SemaphoreSlim LoadingSlots = new(2);
 
-    public static async Task<BitmapImage?> LoadAsync(InstalledApp? app, string fallbackPath)
+    public static async Task<BitmapImage?> LoadAsync(InstalledApp? app, string fallbackPath, bool lightBackground)
     {
         var executablePath = app?.LaunchTarget?.ExecutablePath ?? app?.ExePath ?? fallbackPath;
         var appUserModelId = app?.LaunchTarget?.AppUserModelId;
@@ -28,7 +28,8 @@ internal static partial class ApplicationIconLoader
         {
             var bytes = await Task.Run(async () =>
             {
-                if (appUserModelId is not null && await ReadPackagedLogoAsync(appUserModelId) is { } logo)
+                if (appUserModelId is not null &&
+                    await ReadPackagedLogoAsync(appUserModelId, app?.PackageLogoResource, lightBackground) is { } logo)
                     return logo;
 
                 return (location is { } icon ? ReadFileIcon(icon.Path, icon.Index) : null)
@@ -54,11 +55,18 @@ internal static partial class ApplicationIconLoader
         }
     }
 
-    private static async Task<byte[]?> ReadPackagedLogoAsync(string appUserModelId)
+    private static async Task<byte[]?> ReadPackagedLogoAsync(string appUserModelId, string? logoResource, bool lightBackground)
     {
         try
         {
-            var logo = AppInfo.GetFromAppUserModelId(appUserModelId)?.DisplayInfo.GetLogo(new(IconSize, IconSize));
+            var appInfo = AppInfo.GetFromAppUserModelId(appUserModelId);
+            if (appInfo is null)
+                return null;
+            if (!string.IsNullOrWhiteSpace(logoResource) &&
+                ReadThemedPackageLogo(appInfo, logoResource, lightBackground) is { } themedLogo)
+                return themedLogo;
+
+            var logo = appInfo.DisplayInfo.GetLogo(new(IconSize, IconSize));
             if (logo is null)
                 return null;
 
@@ -69,6 +77,37 @@ internal static partial class ApplicationIconLoader
         catch (Exception exception)
         {
             Log.Debug(exception, "Unable to read packaged application logo for {AppUserModelId}", appUserModelId);
+            return null;
+        }
+    }
+
+    private static byte[]? ReadThemedPackageLogo(AppInfo appInfo, string logoResource, bool lightBackground)
+    {
+        try
+        {
+            var indexPath = Path.Combine(appInfo.Package.InstalledPath, "resources.pri");
+            if (!File.Exists(indexPath))
+                return null;
+
+            var resources = new ResourceManager(indexPath);
+            var context = resources.CreateResourceContext();
+            var alternateForm = lightBackground ? "lightunplated" : "unplated";
+            context.QualifierValues["TargetSize"] = IconSize.ToString(CultureInfo.InvariantCulture);
+            context.QualifierValues["AlternateForm"] = alternateForm;
+            var key = "Files/" + logoResource.Replace('\\', '/');
+            var candidate = resources.MainResourceMap.TryGetValue(key, context);
+            // MRT can return a default asset when the package has no matching alternate form.
+            if (candidate?.Kind != ResourceCandidateKind.FilePath ||
+                !candidate.QualifierValues.TryGetValue("AlternateForm", out var matchedForm) ||
+                !string.Equals(alternateForm, matchedForm, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            using var bitmap = new Bitmap(candidate.ValueAsString);
+            return EncodeIconPng(bitmap);
+        }
+        catch (Exception exception)
+        {
+            Log.Debug(exception, "Unable to read themed application logo {LogoResource}", logoResource);
             return null;
         }
     }

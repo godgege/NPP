@@ -132,6 +132,21 @@ public sealed class UiLogSink : ILogEventSink
         // Driver notifications for local sockets and closed endpoints add no routing decision.
         if (kind is not ("tcpConnectRequest" or "udpCreated")) return null;
 
+        var sourceStart = detail.IndexOf("[match ", StringComparison.Ordinal);
+        if (sourceStart >= 0 && detail.IndexOf("] ", sourceStart, StringComparison.Ordinal) is var sourceEnd &&
+            sourceEnd > sourceStart)
+        {
+            var source = detail[(sourceStart + 7)..sourceEnd] switch
+            {
+                "directory" => "目录",
+                "inherited" => "子进程继承",
+                _ => "精确 EXE"
+            };
+            var target = sourceStart > 0 ? detail[..sourceStart] : string.Empty;
+            return (kind == "udpCreated" ? "UDP 命中规则" : "TCP 命中规则",
+                $"{detail[(sourceEnd + 2)..]} · {source} {target} · {context}");
+        }
+
         const string targetTag = "[target ";
         if (detail.StartsWith(targetTag, StringComparison.Ordinal))
         {

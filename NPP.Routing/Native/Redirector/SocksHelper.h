@@ -5,7 +5,8 @@
 
 namespace SocksHelper
 {
-	SOCKET Connect();
+	SOCKET Connect(SOCKADDR_IN6& peer);
+	SOCKET OpenDatagramSocket(const SOCKADDR_IN6& peer);
 	bool Handshake(SOCKET client);
 	bool SplitAddr(SOCKET client, PSOCKADDR_IN6 addr);
 
@@ -93,7 +94,7 @@ namespace SocksHelper
 			UDP& owner;
 		};
 
-		bool BeginSocketOperation(SOCKET& socket, SOCKET* control = nullptr, PSOCKADDR_IN6 relay = nullptr);
+		bool BeginSocketOperation(SOCKET& socket, SOCKET* control = nullptr);
 		void EndSocketOperation();
 
 		mutex stateLock;

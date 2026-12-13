@@ -79,7 +79,8 @@ try {
     $settings.routing.applicationDirectories = @()
     $groups = @{}
     $groups['directory|' + $workerDirectory] = @($selectedProbe)
-    $settings.routing.processGroups = [pscustomobject]$groups
+    $settings.routing.PSObject.Properties.Remove('applicationRules')
+    $settings.routing | Add-Member -NotePropertyName processGroups -NotePropertyValue ([pscustomobject]$groups) -Force
     $settings.nodes.startWithNpp = $false
     [IO.File]::WriteAllText($settingsPath, ($settings | ConvertTo-Json -Depth 12))
     Launch-Npp

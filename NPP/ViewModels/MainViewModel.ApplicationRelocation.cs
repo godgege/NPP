@@ -1,33 +1,57 @@
 using System.Security;
 using System.Text.RegularExpressions;
 using NPP.Models;
+using NPP.Routing;
+using static NPP.Models.ApplicationSelection;
 
 namespace NPP.ViewModels;
 
 public partial class MainViewModel
 {
+    private long _nextInstallationCheck;
+
+    private static bool TracksInstallRoot(ApplicationListItem row) =>
+        row.Kind == ApplicationTargetKind.InstalledApplication &&
+        row.RuleGroup?.RoutingRule?.Directories.Contains(NormalizePath(row.InstallPath),
+            StringComparer.OrdinalIgnoreCase) == true;
+
+    private async Task CheckForMissingInstallationAsync()
+    {
+        if (!IsRoutingRunning || !CanRefreshApps || Environment.TickCount64 < _nextInstallationCheck) return;
+        _nextInstallationCheck = Environment.TickCount64 + 5000;
+        var roots = _applicationRows.Values.Where(TracksInstallRoot).Select(row => row.InstallPath).ToArray();
+        // Ignore version subtree churn. Only loss of a selected install root warrants rediscovery.
+        if (roots.Length == 0 || !await Task.Run(() => roots.Any(root => IsDefinitelyMissing(root, directory: true))))
+            return;
+        if (!IsRoutingRunning || !CanRefreshApps) return;
+        _nextInstallationCheck = Environment.TickCount64 + 30000;
+        await RefreshAppsAsync();
+    }
+
     private static ApplicationRuleChanges ReconcileApplicationRules(
-        IReadOnlyList<InstalledApp> apps, HomeInitializationSnapshot snapshot, bool includeInstalledApps = true,
+        IReadOnlyList<InstalledApp> apps, HomeInitializationSnapshot snapshot,
         CancellationToken token = default)
     {
         var removed = FindMissingManualTargets(snapshot, token);
-        if (!includeInstalledApps)
-            return new ApplicationRuleChanges([], removed, new(StringComparer.OrdinalIgnoreCase));
-
         var relocations = FindRelocatedApplications(apps, snapshot, token);
         var movedSourceKeys = relocations.Select(relocation => CreateAppSourceKey(relocation.OldPath))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var retained = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (sourceKey, paths) in snapshot.SavedGroups)
+        foreach (var (sourceKey, rule) in snapshot.Rules)
         {
             token.ThrowIfCancellationRequested();
             if (!sourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase) ||
                 movedSourceKeys.Contains(sourceKey))
                 continue;
+            if (rule.Directories.Count > 0)
+            {
+                if (ScopeIsMissing(rule)) removed.Add(sourceKey);
+                continue;
+            }
 
-            var remaining = new List<string>(paths.Count);
-            foreach (var path in paths)
+            var remaining = new List<string>(rule.Executables.Count);
+            foreach (var path in rule.Executables)
             {
                 token.ThrowIfCancellationRequested();
                 if (!IsDefinitelyMissing(path))
@@ -35,7 +59,7 @@ public partial class MainViewModel
             }
             if (remaining.Count == 0)
                 removed.Add(sourceKey);
-            else if (remaining.Count < paths.Count)
+            else if (remaining.Count < rule.Executables.Count)
                 retained.Add(sourceKey, remaining);
         }
 
@@ -44,7 +68,7 @@ public partial class MainViewModel
         {
             token.ThrowIfCancellationRequested();
             var sourceKey = CreateAppSourceKey(path);
-            if (!movedSourceKeys.Contains(sourceKey) && !snapshot.SavedGroups.ContainsKey(sourceKey) &&
+            if (!movedSourceKeys.Contains(sourceKey) && !snapshot.Rules.ContainsKey(sourceKey) &&
                 IsDefinitelyMissing(path, directory: true))
                 removed.Add(sourceKey);
         }
@@ -59,20 +83,23 @@ public partial class MainViewModel
         {
             token.ThrowIfCancellationRequested();
             var (kind, path) = GetTargetLocation(sourceKey);
+            if (snapshot.Rules.TryGetValue(sourceKey, out var rule) && !ScopeIsMissing(rule)) continue;
             if (!IsDefinitelyMissing(path, directory: kind == ApplicationTargetKind.Directory))
                 continue;
 
             // Older hand-picked folder rules can include an EXE outside the folder.
             // Keep those usable paths even if the original folder has gone away.
-            if (kind == ApplicationTargetKind.Directory &&
-                (fixedExecutables?.Any(exe => !IsDefinitelyMissing(exe)) == true ||
-                 snapshot.SavedGroups.GetValueOrDefault(sourceKey)?.Any(exe => !IsDefinitelyMissing(exe)) == true))
+            if (kind == ApplicationTargetKind.Directory && fixedExecutables?.Any(exe => !IsDefinitelyMissing(exe)) == true)
                 continue;
 
             removed.Add(sourceKey);
         }
         return removed;
     }
+
+    private static bool ScopeIsMissing(ApplicationRoutingRule rule) =>
+        rule.Directories.All(directory => IsDefinitelyMissing(directory, directory: true)) &&
+        rule.Executables.All(file => IsDefinitelyMissing(file));
 
     private static bool IsDefinitelyMissing(string path, bool directory = false)
     {
@@ -102,16 +129,14 @@ public partial class MainViewModel
             return;
 
         var routing = _appState.Settings.Routing;
-        var savedGroups = CopySavedGroups(routing.ProcessGroups);
         foreach (var sourceKey in changes.RemovedSourceKeys)
         {
-            savedGroups.Remove(sourceKey);
+            routing.ApplicationRules.Remove(sourceKey);
             routing.ManualApplicationTargets.Remove(sourceKey);
             routing.ApplicationLaunch.Remove(sourceKey);
         }
         foreach (var (sourceKey, paths) in changes.RetainedPaths)
-            savedGroups[sourceKey] = paths;
-        routing.ProcessGroups = savedGroups;
+            routing.ApplicationRules[sourceKey] = new ApplicationRoutingRule { Executables = paths };
 
         _explicitlyRemovedSourceKeys.UnionWith(changes.RemovedSourceKeys);
         foreach (var app in _allApps.Where(app => changes.RemovedSourceKeys.Contains(CreateAppSourceKey(app.InstallPath))))
@@ -144,7 +169,7 @@ public partial class MainViewModel
             if (discoveredPaths.Contains(oldPath))
                 continue;
 
-            var oldExecutables = snapshot.SavedGroups.GetValueOrDefault(CreateAppSourceKey(oldPath));
+            var oldExecutables = snapshot.Rules.GetValueOrDefault(CreateAppSourceKey(oldPath))?.Executables;
             var app = snapshot.ApplicationIdentities.TryGetValue(oldPath, out var identities)
                 ? FindApplicationByIdentity(apps, identities)
                 : FindLegacyVersionedApplication(apps, oldPath, oldExecutables);
@@ -159,14 +184,26 @@ public partial class MainViewModel
                 continue;
 
             var (oldPath, app) = match.Single();
-            var oldExecutables = snapshot.SavedGroups.GetValueOrDefault(CreateAppSourceKey(oldPath));
+            var scope = snapshot.Rules.GetValueOrDefault(CreateAppSourceKey(oldPath));
+            var oldExecutables = scope?.Executables;
             var declaredExecutable = GetDeclaredExecutablePath(app);
-            var executableName = GetExpectedExecutableName(oldPath, oldExecutables,
-                snapshot.ApplicationExecutableNames.GetValueOrDefault(oldPath), declaredExecutable);
+            var savedName = snapshot.ApplicationExecutableNames.GetValueOrDefault(oldPath);
+            var executableName = GetExpectedExecutableName(oldPath, oldExecutables, savedName, declaredExecutable);
             if (executableName == null)
                 continue;
 
             var group = new ProcessGroup { SourceKey = CreateAppSourceKey(app.InstallPath), GroupName = app.Name };
+            if (scope is { Directories.Count: > 0 })
+            {
+                if (scope.Directories.Contains(oldPath, StringComparer.OrdinalIgnoreCase) && !app.HasDedicatedDirectory)
+                    continue;
+                var updated = RelocateScope(scope, oldPath, app.InstallPath, executableName,
+                    declaredExecutable, cancellationToken);
+                if (updated == null) continue;
+                group.RoutingRule = updated;
+                result.Add(new RelocatedApplication(oldPath, app, group, executableName));
+                continue;
+            }
             RestoreRelocatedExecutables(group, oldPath, app.InstallPath, oldExecutables,
                 executableName, declaredExecutable, cancellationToken);
             if (group.Processes.Count > 0)
@@ -175,20 +212,36 @@ public partial class MainViewModel
         return result;
     }
 
-    private static InstalledApp? FindApplicationByIdentity(
-        IReadOnlyList<InstalledApp> apps, IReadOnlyList<string> identities)
+    private static ApplicationRoutingRule? RelocateScope(ApplicationRoutingRule scope, string oldRoot, string newRoot,
+        string primaryName, string? declared, CancellationToken token)
     {
-        InstalledApp? result = null;
-        foreach (var identity in identities)
+        if (declared != null && !File.Exists(declared)) return null;
+        var byName = new Lazy<ILookup<string, string>>(() => EnumerateExesSafe(newRoot, true, token)
+            .ToLookup(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase));
+        if (declared == null && byName.Value[primaryName].Take(2).Count() != 1) return null;
+
+        string MovePath(string path)
         {
-            var matches = apps.Where(app => app.IdentityKeys.Contains(identity)).Take(2).ToArray();
-            if (matches.Length != 1)
-                continue;
-            if (result != null && !ReferenceEquals(result, matches[0]))
-                return null;
-            result = matches[0];
+            if (path.Equals(oldRoot, StringComparison.OrdinalIgnoreCase)) return NormalizePath(newRoot);
+            return IsWithinInstallPath(oldRoot, path)
+                ? Path.Combine(newRoot, Path.GetRelativePath(oldRoot, path)) : path;
         }
-        return result;
+
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in scope.Executables)
+        {
+            var candidate = MovePath(path);
+            if (IsWithinInstallPath(oldRoot, path) && IsDefinitelyMissing(candidate))
+            {
+                var matches = byName.Value[Path.GetFileName(path)].Take(2).ToArray();
+                if (matches.Length != 1) continue;
+                candidate = matches[0];
+            }
+            files.Add(candidate);
+        }
+        var directories = scope.Directories.Select(MovePath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (directories.Count == 0 && files.Count == 0) return null;
+        return new ApplicationRoutingRule { Directories = directories, Executables = [.. files] };
     }
 
     private static InstalledApp? FindLegacyVersionedApplication(
@@ -214,26 +267,6 @@ public partial class MainViewModel
             string.Equals(pattern, Regex.Replace(Path.GetFileName(NormalizePath(app.InstallPath)), versionPattern, "#"),
                 StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         return candidates.Length == 1 ? candidates[0] : null;
-    }
-
-    private static string? GetDeclaredExecutablePath(InstalledApp app) =>
-        app.ExePath is { } path &&
-        Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
-        IsWithinInstallPath(NormalizePath(app.InstallPath), path) ? path : null;
-
-    private static string? GetExpectedExecutableName(string oldRoot, IReadOnlyList<string>? oldPaths,
-        string? savedName, string? declaredExecutable)
-    {
-        var currentName = Path.GetFileName(declaredExecutable);
-        if (savedName != null)
-            return currentName == null || savedName.Equals(currentName, StringComparison.OrdinalIgnoreCase)
-                ? savedName : null;
-
-        // Earlier profiles stored the selected paths, but not the app's registered EXE.
-        return currentName != null && oldPaths?.Any(path =>
-            IsWithinInstallPath(oldRoot, path) &&
-            currentName.Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)) == true
-            ? currentName : null;
     }
 
     private static void RestoreRelocatedExecutables(ProcessGroup group, string oldRoot, string newRoot,
@@ -279,6 +312,7 @@ public partial class MainViewModel
                 continue;
             }
 
+            // 安装树内部的布局也可能改变。只有新安装目录内唯一同名的文件可以替代原来的相对路径。
             var sameName = byName[Path.GetFileName(path)].Take(2).ToArray();
             if (sameName.Length == 1)
             {
@@ -290,13 +324,6 @@ public partial class MainViewModel
             RestorePathsInto(mapped, group);
     }
 
-    private static bool IsWithinInstallPath(string root, string path)
-    {
-        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
-        return Path.IsPathFullyQualified(path) &&
-               NormalizePath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-    }
-
     private void ApplyRelocatedApplications(IEnumerable<RelocatedApplication> relocations)
     {
         var routing = _appState.Settings.Routing;
@@ -305,10 +332,9 @@ public partial class MainViewModel
             var oldKey = CreateAppSourceKey(relocation.OldPath);
             var oldGroup = ProcessGroups.FirstOrDefault(group =>
                 group.SourceKey.Equals(oldKey, StringComparison.OrdinalIgnoreCase));
-            if (oldGroup != null)
-                ProcessGroups.Remove(oldGroup);
 
             _explicitlyRemovedSourceKeys.Add(oldKey);
+            routing.ApplicationRules.Remove(oldKey);
             _explicitlyRemovedSourceKeys.Remove(relocation.Group.SourceKey);
             var newPath = NormalizePath(relocation.App.InstallPath);
             if (routing.SelectedApplicationIdentities.TryGetValue(relocation.OldPath, out var oldIdentities))
@@ -321,13 +347,14 @@ public partial class MainViewModel
                 {
                     var relative = Path.GetRelativePath(relocation.OldPath, oldExecutable);
                     var candidate = Path.Combine(newPath, relative);
-                    oldExecutable = relocation.Group.Processes.Any(process =>
-                        process.FullPath.Equals(candidate, StringComparison.OrdinalIgnoreCase)) ? candidate : null;
+                    oldExecutable = File.Exists(candidate) && IsRoutedExecutable(relocation.Group, candidate)
+                        ? candidate : null;
                 }
                 routing.ApplicationLaunch.TryAdd(relocation.Group.SourceKey, launch with { ExecutablePath = oldExecutable });
             }
             relocation.App.IsSelected = true;
-            ProcessGroups.Add(relocation.Group);
+            if (oldGroup == null) ProcessGroups.Add(relocation.Group);
+            else ProcessGroups[ProcessGroups.IndexOf(oldGroup)] = relocation.Group;
         }
     }
 

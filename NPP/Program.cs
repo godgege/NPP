@@ -1,8 +1,9 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.Windows.AppLifecycle;
+using NPP.Configuration;
 using NPP.Crash;
 using NPP.Services;
 using Serilog;
-using Velopack;
 
 namespace NPP;
 
@@ -21,10 +22,6 @@ public static class Program
     public static void Main(string[] args)
     {
         CrashReporter.RegisterProcessHandler();
-        VelopackApp.Build()
-            .SetAutoApplyOnStartup(false)
-            .Run();
-
         IsStartupLaunch = args.Any(arg => arg.Equals(StartupRegistrationService.StartupArgument, StringComparison.OrdinalIgnoreCase));
 
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var isFirstInstance);
@@ -48,6 +45,8 @@ public static class Program
 
         try
         {
+            if (PackageInstallation.HasIdentity)
+                IsStartupLaunch |= AppInstance.GetCurrent().GetActivatedEventArgs().Kind == ExtendedActivationKind.StartupTask;
             Microsoft.UI.Xaml.Application.Start(p =>
             {
                 var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());

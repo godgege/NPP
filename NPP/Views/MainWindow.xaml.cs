@@ -38,7 +38,6 @@ public sealed partial class MainWindow : Window
     private bool? _trayShowsRunning;
     private readonly RoutingManager _routingManager;
     private readonly MainViewModel _mainViewModel;
-    private readonly VelopackUpdateService _updateService;
     private readonly EmbeddedV2rayNService _embeddedClient;
     private readonly ProxyConnectivityService _connectivity;
     private readonly Task _homeInitializationTask;
@@ -58,7 +57,6 @@ public sealed partial class MainWindow : Window
         ApplyApplicationIcon();
         _routingManager = App.Services.GetRequiredService<RoutingManager>();
         _mainViewModel = App.Services.GetRequiredService<MainViewModel>();
-        _updateService = App.Services.GetRequiredService<VelopackUpdateService>();
         _embeddedClient = App.Services.GetRequiredService<EmbeddedV2rayNService>();
         _connectivity = App.Services.GetRequiredService<ProxyConnectivityService>();
         _embeddedClient.StateChanged += EmbeddedClient_StateChanged;
@@ -304,9 +302,6 @@ public sealed partial class MainWindow : Window
         if (settings == null)
             return;
 
-        if (settings.CheckUpdateWhenOpened)
-            _ = CheckForUpdatesOnStartupAsync(settings.CheckBetaUpdate);
-
         _ = _connectivity.CheckHomeAsync(_mainViewModel.ProxyHost, _mainViewModel.ProxyPort, startup: true);
         await _homeInitializationTask;
         if (_exitInProgress)
@@ -456,55 +451,6 @@ public sealed partial class MainWindow : Window
             DisposeTrayIcon();
             Close();
         }
-    }
-
-    public async Task ApplyUpdateAndRestartAsync()
-    {
-        if (_exitInProgress || _updateService.Stage != AppUpdateStage.ReadyToRestart)
-            return;
-
-        _exitInProgress = true;
-        var restartEmbeddedClient = false;
-        try
-        {
-            _updateService.BeginPreparingRestart();
-            _mainViewModel.BeginShutdown();
-            await _mainViewModel.WaitForActiveOperationAsync();
-
-            // Release redirector resources before applying the update.
-            if (_routingManager.CurrentState is RoutingState.Running or RoutingState.Starting or RoutingState.Stopping)
-                await _routingManager.StopForUpdateAsync();
-
-            await _mainViewModel.SaveSettingsAsync();
-            restartEmbeddedClient = _embeddedClient.IsReady || _embeddedClient.IsStarting;
-            await _embeddedClient.StopAsync();
-            _updateService.ApplyUpdateAndRestart();
-
-            // ApplyUpdatesAndRestart normally terminates this process. If the
-            // platform unexpectedly returns, still complete a clean shutdown.
-            _forceExit = true;
-            DisposeTrayIcon();
-            Close();
-        }
-        catch (Exception e)
-        {
-            Serilog.Log.Error(e, "Failed to apply the pending NPP update");
-            _updateService.RestoreReadyToRestart($"更新未应用：{e.GetBaseException().Message}");
-            _forceExit = false;
-            _exitInProgress = false;
-            _mainViewModel.ResumeAfterFailedShutdown();
-            try { await _embeddedClient.ResumeAfterFailedUpdateAsync(WindowNative.GetWindowHandle(this), restartEmbeddedClient); }
-            catch (Exception clientError) { Serilog.Log.Warning(clientError, "Failed to resume bundled v2rayN after update failure"); }
-            ShowNotification("更新未应用，NPP 已恢复运行，可稍后重试", isInfo: false);
-        }
-    }
-
-    private async Task CheckForUpdatesOnStartupAsync(bool includePrerelease)
-    {
-        var updateFound = await _updateService.CheckForUpdatesAsync(includePrerelease, isAutomatic: true);
-        if (updateFound)
-            DispatcherQueue.TryEnqueue(() =>
-                ShowNotification("发现 NPP 新版本，可在设置中下载更新"));
     }
 
     private void DisposeTrayIcon()

@@ -14,14 +14,12 @@ using NPP.Models;
 using NPP.Services;
 using NPP.Routing;
 using NPP.Configuration;
+using static NPP.Models.ApplicationSelection;
 
 namespace NPP.ViewModels;
 
 public partial class MainViewModel : ObservableObject, IDisposable
 {
-    private const string AppSourcePrefix = "app|";
-    private const string DirectorySourcePrefix = "directory|";
-    private const string FileSourcePrefix = "file|";
     private readonly ApplicationState _appState;
     private readonly RoutingManager _routingManager;
     private readonly SettingsStore _settingsStore;
@@ -29,7 +27,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private const string Socks5Protocol = "SOCKS5";
     private List<InstalledApp> _allApps = new();
     private Dictionary<string, ApplicationListItem> _applicationRows = new(StringComparer.OrdinalIgnoreCase);
-    private CancellationTokenSource _applicationPreviewCancellation = new();
+    private readonly CancellationTokenSource _applicationPreviewCancellation = new();
     private CancellationTokenSource? _saveCts;
     private readonly object _operationSync = new();
     private readonly object _initializationSync = new();
@@ -326,9 +324,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var snapshot = CaptureInitializationSnapshot();
             var apps = await _appDiscovery.DiscoverInstalledAppsAsync();
-            var result = await Task.Run(() => BuildInitializationResult(apps, snapshot));
+            var canReconcile = await _settingsStore.TryUpgradeAsync(apps);
+            var snapshot = CaptureInitializationSnapshot();
+            var result = await Task.Run(() => BuildInitializationResult(apps, snapshot, canReconcile));
 
             _allApps = result.Apps;
             FilteredApps.Clear();
@@ -340,7 +339,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             ApplyFilter();
             _homeInitializationSucceeded = true;
             HomeLoadError = string.Empty;
-            if (result.Changes.HasChanges || _allApps.Any(NeedsSelectionMetadata))
+            if (canReconcile && (result.Changes.HasChanges || _allApps.Any(NeedsSelectionMetadata)))
                 await SaveSelectionAsync();
         }
         catch (Exception e)
@@ -373,9 +372,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             pair => pair.Value.ToList(), StringComparer.OrdinalIgnoreCase);
         var executableNames = new Dictionary<string, string>(settings.Routing.SelectedApplicationExecutableNames,
             StringComparer.OrdinalIgnoreCase);
-        return new HomeInitializationSnapshot(savedPaths, CopySavedGroups(settings.Routing.ProcessGroups),
-            manualTargets, identities, executableNames, new(settings.Routing.ApplicationLaunch,
-                StringComparer.OrdinalIgnoreCase));
+        return new HomeInitializationSnapshot(savedPaths, manualTargets, identities, executableNames,
+            new(settings.Routing.ApplicationRules, StringComparer.OrdinalIgnoreCase));
     }
 
     private bool NeedsSelectionMetadata(InstalledApp app)
@@ -394,54 +392,51 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private static HomeInitializationResult BuildInitializationResult(
         List<InstalledApp> apps,
-        HomeInitializationSnapshot snapshot)
+        HomeInitializationSnapshot snapshot, bool reconcile)
     {
+        var changes = reconcile ? ReconcileApplicationRules(apps, snapshot)
+            : new ApplicationRuleChanges([], [], new(StringComparer.OrdinalIgnoreCase));
         var groups = new List<ProcessGroup>();
-        foreach (var app in apps)
+        var moved = changes.Relocations.Select(move => move.OldPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var discovered = apps.ToLookup(app => NormalizePath(app.InstallPath), StringComparer.OrdinalIgnoreCase);
+        foreach (var root in snapshot.SavedPaths)
         {
-            if (!snapshot.SavedPaths.Contains(NormalizePath(app.InstallPath)))
-                continue;
-
-            app.IsSelected = true;
-            var sourceKey = CreateAppSourceKey(app.InstallPath);
-            var group = new ProcessGroup { GroupName = app.Name, SourceKey = sourceKey };
-            var persistedPaths = snapshot.SavedGroups.GetValueOrDefault(sourceKey);
-            if (persistedPaths != null)
-            {
-                RestorePathsInto(persistedPaths, group);
-            }
-            else
-            {
+            var key = CreateAppSourceKey(root);
+            if (moved.Contains(root) || changes.RemovedSourceKeys.Contains(key)) continue;
+            var app = discovered[root].FirstOrDefault();
+            var group = new ProcessGroup { GroupName = app?.Name ?? GetTargetName(root), SourceKey = key };
+            if (snapshot.Rules.TryGetValue(key, out var rule))
+                RestoreRule(group, rule);
+            else if (app != null)
                 RestoreDiscoveredPathsInto(app.InstallPath, group);
-            }
-
-            if (group.Processes.Count > 0)
-                groups.Add(group);
-            else
-                app.IsSelected = false;
+            var selected = group.Processes.Count > 0 || group.RoutingRule != null;
+            if (app != null) app.IsSelected = selected;
+            if (selected) groups.Add(group);
         }
 
-        foreach (var (sourceKey, fixedExecutables) in snapshot.ManualTargets)
+        foreach (var sourceKey in snapshot.ManualTargets.Keys)
         {
-            if (!snapshot.SavedGroups.TryGetValue(sourceKey, out var processPaths))
-                continue;
+            if (!snapshot.Rules.TryGetValue(sourceKey, out var rule)) continue;
 
-            var (kind, path) = GetTargetLocation(sourceKey);
+            var (_, path) = GetTargetLocation(sourceKey);
             var group = new ProcessGroup
             {
                 GroupName = GetTargetName(path),
                 SourceKey = sourceKey
             };
-            var directory = snapshot.ApplicationLaunch.GetValueOrDefault(sourceKey)?.RoutingDirectory;
-            IEnumerable<string> exactPaths = kind == ApplicationTargetKind.Executable
-                ? EnumerateManualApplicationExecutables(path, directory, CancellationToken.None)
-                : fixedExecutables ?? processPaths;
-            RestorePathsInto(exactPaths, group);
-            if (group.Processes.Count > 0)
+            RestoreRule(group, rule);
+            if (group.Processes.Count > 0 || group.RoutingRule != null)
                 groups.Add(group);
         }
 
-        return new HomeInitializationResult(apps, groups, ReconcileApplicationRules(apps, snapshot));
+        return new HomeInitializationResult(apps, groups, changes);
+    }
+
+    private static void RestoreRule(ProcessGroup group, ApplicationRoutingRule rule)
+    {
+        // Exact selections are editable files. A directory's file list is only an on-demand preview.
+        if (rule.Directories.Count > 0) group.RoutingRule = rule;
+        else RestorePathsInto(rule.Executables, group);
     }
 
     private static void RestoreDiscoveredPathsInto(string installPath, ProcessGroup group)
@@ -502,23 +497,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RequestCancellation(_applicationSelectionCts);
         RequestCancellation(_applicationPreviewCancellation);
         RequestCancellation(_saveCts);
-        OnPropertyChanged(nameof(CanStartStop));
-        OnPropertyChanged(nameof(CanEditConfiguration));
-        StartStopCommand.NotifyCanExecuteChanged();
-        NotifyBrowsingStateChanged();
-    }
-
-    public void ResumeAfterFailedShutdown()
-    {
-        if (!_isShuttingDown)
-            return;
-
-        _isShuttingDown = false;
-        _applicationPreviewCancellation.Dispose();
-        _applicationPreviewCancellation = new();
-        if (CurrentState == RoutingState.Running)
-            BeginApplicationLaunchSession(launchAutomatically: false);
-        UpdateApplicationLaunchMonitor();
         OnPropertyChanged(nameof(CanStartStop));
         OnPropertyChanged(nameof(CanEditConfiguration));
         StartStopCommand.NotifyCanExecuteChanged();
@@ -603,16 +581,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return;
 
             var snapshot = CaptureInitializationSnapshot();
-            var reconciledInstalledApps = CanCommitConfiguration;
-            var changes = await Task.Run(
-                () => ReconcileApplicationRules(apps, snapshot, reconciledInstalledApps, cancellation.Token),
+            var changes = await Task.Run(() => ReconcileApplicationRules(apps, snapshot, cancellation.Token),
                 cancellation.Token);
-            if (!reconciledInstalledApps && CanCommitConfiguration)
-            {
-                reconciledInstalledApps = true;
-                changes = await Task.Run(() => ReconcileApplicationRules(apps, snapshot, token: cancellation.Token),
-                    cancellation.Token);
-            }
             if (_isShuttingDown || cancellation.IsCancellationRequested)
                 return;
 
@@ -620,17 +590,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var app in apps)
                 app.IsSelected = selectedSources.Contains(CreateAppSourceKey(app.InstallPath));
-            _allApps = apps;
-            _reconcileAfterStop = !reconciledInstalledApps || !CanCommitConfiguration;
+            _reconcileAfterStop = !CanCommitConfiguration;
             if (_reconcileAfterStop)
             {
                 // Only unused manual entries can disappear during a live session.
                 var unused = changes.RemovedSourceKeys.Where(sourceKey =>
                         snapshot.ManualTargets.ContainsKey(sourceKey) && !selectedSources.Contains(sourceKey) &&
-                        (snapshot.SavedGroups.GetValueOrDefault(sourceKey)?.Count ?? 0) == 0)
+                        !snapshot.Rules.ContainsKey(sourceKey))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                changes = new ApplicationRuleChanges([], unused, new(StringComparer.OrdinalIgnoreCase));
+                var moves = changes.Relocations.Where(move => move.Group.RoutingRule != null).ToList();
+                if (moves.Count > 0 && CurrentState == RoutingState.Running)
+                {
+                    var replacements = moves.ToDictionary(move => CreateAppSourceKey(move.OldPath),
+                        move => move.Group, StringComparer.OrdinalIgnoreCase);
+                    await _routingManager.ReplaceApplicationRulesAsync(
+                        ProcessGroups.Select(group => replacements.GetValueOrDefault(group.SourceKey, group)),
+                        cancellation.Token);
+                }
+                else moves.Clear();
+                changes = new ApplicationRuleChanges(moves, unused, new(StringComparer.OrdinalIgnoreCase));
             }
+            _allApps = apps;
             if (changes.HasChanges)
             {
                 ApplyApplicationRuleChanges(changes);
@@ -685,11 +665,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         ProcessGroups.Clear();
         var settings = _appState.Settings;
-        _explicitlyRemovedSourceKeys.UnionWith(settings.Routing.ProcessGroups.Keys);
+        _explicitlyRemovedSourceKeys.UnionWith(settings.Routing.ApplicationRules.Keys);
         settings.Routing.ApplicationDirectories.Clear();
         settings.Routing.SelectedApplicationIdentities.Clear();
         settings.Routing.SelectedApplicationExecutableNames.Clear();
-        settings.Routing.ProcessGroups.Clear();
+        settings.Routing.ApplicationRules.Clear();
         ApplicationSelectionStatusText = "已清除勾选";
         ApplyFilter();
         _ = TrackBackgroundOperationAsync(SaveSelectionAsync());
@@ -740,11 +720,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (var row in _applicationRows.Values)
         {
             if (row.RuleGroup is not { } group) continue;
-            var total = group.Processes.Where(process => process.IsSelected)
-                .Select(process => process.FullPath)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Sum(path => rates.GetValueOrDefault(path));
-            row.SampleInboundTraffic(total);
+            row.SampleInboundTraffic(rates.GetValueOrDefault(group.SourceKey));
         }
     }
 
@@ -833,17 +809,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (isSelected)
             await TrackBackgroundOperationAsync(ScanSelectedApplicationAsync(row, IsRoutingRunning));
-        else if (row.RuleGroup is { } group)
-            await TrackBackgroundOperationAsync(RemoveSelectedGroupAsync(group));
+        else if (row.RuleGroup != null)
+            await TrackBackgroundOperationAsync(RemoveApplicationEntryCoreAsync(row, IsRoutingRunning, removeEntry: false));
 
         await ShowApplicationDetailsAsync(row);
     }
 
     public Task ShowApplicationDetailsAsync(ApplicationListItem row)
     {
-        if (!CanBrowseApplications || !IsCurrentApplicationRow(row) || !row.IsExpanded ||
-            row.IsSelected || row.HasPreview || row.IsLoadingPreview)
+        if (!CanBrowseApplications || !IsCurrentApplicationRow(row) || !row.IsExpanded || row.IsLoadingPreview)
             return Task.CompletedTask;
+        if (row.RuleGroup is { RoutingRule: not null } group)
+            return TrackBackgroundOperationAsync(RefreshScopePreviewAsync(row, group, _applicationPreviewCancellation.Token));
+        if (row.IsSelected || row.HasPreview) return Task.CompletedTask;
 
         return TrackBackgroundOperationAsync(LoadApplicationDetailsAsync(row, _applicationPreviewCancellation.Token));
     }
@@ -900,7 +878,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var group = new ProcessGroup
             {
                 GroupName = row.Name,
-                SourceKey = row.SourceKey
+                SourceKey = row.SourceKey,
+                RoutingRule = SelectedScope(row)
             };
             group.Processes.AddRange(entries);
 
@@ -909,7 +888,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 ApplicationSelectionStatusText = $"正在为 {row.Name} 启用分流…";
                 try
                 {
-                    await _routingManager.AddApplicationRulesAsync(entries, cts.Token);
+                    await _routingManager.ReplaceApplicationRulesAsync(ProcessGroups.Append(group), cts.Token);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -996,7 +975,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task<bool> StartAsync()
+    private async Task<bool> StartAsync(bool saveSelection = true)
     {
         if (_isStartingRouting)
             return false;
@@ -1004,7 +983,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SetRoutingStartInProgress(true);
         try
         {
-            var operation = StartCoreAsync();
+            var operation = StartCoreAsync(saveSelection);
             SetActiveOperation(operation);
             return await AwaitTrackedOperationAsync(operation);
         }
@@ -1023,22 +1002,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NotifyBrowsingStateChanged();
     }
 
-    private async Task<bool> StartCoreAsync()
+    private async Task<bool> StartCoreAsync(bool saveSelection)
     {
-        try
-        {
-            await SaveSelectionAsync(throwOnFailure: true);
-        }
-        catch
-        {
-            return false;
-        }
+        if (saveSelection && !await SaveSelectionAsync()) return false;
 
         if (_isShuttingDown)
             return false;
 
-        var processes = ProcessGroups.SelectMany(g => g.Processes).ToList();
-        var started = await _routingManager.StartAsync(ProxyHost, ProxyPort, processes);
+        var started = await _routingManager.StartAsync(ProxyHost, ProxyPort, ProcessGroups);
         if (started && !_isShuttingDown && CurrentState == RoutingState.Running)
             BeginApplicationLaunchSession();
         return started;
@@ -1128,7 +1099,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!_homeInitializationSucceeded || !_appState.Settings.Routing.AutoStart)
             return false;
 
-        return await StartAsync();
+        // 自动分流直接使用初始化完成的配置，避免覆盖刚生成的升级备份。
+        return await StartAsync(saveSelection: false);
     }
 
     [RelayCommand(CanExecute = nameof(CanAddApplicationFile))]
@@ -1193,7 +1165,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return TrackBackgroundOperationAsync(RemoveApplicationEntryCoreAsync(row, IsRoutingRunning));
     }
 
-    private async Task RemoveApplicationEntryCoreAsync(ApplicationListItem row, bool applyLive)
+    private async Task RemoveApplicationEntryCoreAsync(ApplicationListItem row, bool applyLive, bool removeEntry = true)
     {
         var cancellation = BeginApplicationSelectionUpdate();
         try
@@ -1201,26 +1173,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var group = row.RuleGroup;
             if (applyLive && group is not null)
             {
-                var retainedPaths = ProcessGroups.Where(other => !ReferenceEquals(other, group))
-                    .SelectMany(other => other.Processes).Where(process => process.IsSelected)
-                    .Select(process => NormalizePath(process.FullPath));
-                var removedPaths = group.Processes.Where(process => process.IsSelected)
-                    .Select(process => NormalizePath(process.FullPath))
-                    .Except(retainedPaths, StringComparer.OrdinalIgnoreCase).ToArray();
-                if (removedPaths.Length > 0)
-                {
-                    ApplicationSelectionStatusText = $"正在移除 {row.Name} 的分流规则…";
-                    await _routingManager.RemoveApplicationRulesAsync(removedPaths, cancellation.Token);
-                }
+                ApplicationSelectionStatusText = $"正在移除 {row.Name} 的分流规则…";
+                await _routingManager.ReplaceApplicationRulesAsync(ProcessGroups.Where(other => other != group),
+                    cancellation.Token);
             }
 
-            _appState.Settings.Routing.ManualApplicationTargets.Remove(row.SourceKey);
-            _appState.Settings.Routing.ApplicationLaunch.Remove(row.SourceKey);
+            if (removeEntry)
+            {
+                _appState.Settings.Routing.ManualApplicationTargets.Remove(row.SourceKey);
+                _appState.Settings.Routing.ApplicationLaunch.Remove(row.SourceKey);
+            }
+            if (row.InstalledApp is { } app) app.IsSelected = false;
             _explicitlyRemovedSourceKeys.Add(row.SourceKey);
             if (group is not null)
                 ProcessGroups.Remove(group);
 
-            ApplicationSelectionStatusText = $"已移除 {row.Name}";
+            ApplicationSelectionStatusText = removeEntry ? $"已移除 {row.Name}" : $"已取消勾选 {row.Name}";
+            if (!applyLive) _routingManager.StatusText = ApplicationSelectionStatusText;
             ApplyFilter();
             if (!await SaveSelectionAsync() && applyLive)
                 ApplicationSelectionStatusText = $"已移除 {row.Name} · {ApplicationSelectionStatusText}";
@@ -1240,23 +1209,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanEditConfiguration))]
+    [RelayCommand(CanExecute = nameof(CanAddApplicationFile))]
     private async Task AddExeToGroupAsync(ProcessGroup group)
     {
-        if (!CanEditConfiguration || !group.SourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase) ||
-            !ProcessGroups.Contains(group))
+        if (!CanAddApplicationFile || !_applicationRows.TryGetValue(group.SourceKey, out var row) || row.RuleGroup != group)
             return;
 
         var path = await PickExecutableAsync();
-        if (path == null || !CanEditConfiguration || !ProcessGroups.Contains(group))
-            return;
-
-        if (group.Processes.All(p => !p.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase)))
-            group.Processes.Add(new ProcessEntry { FullPath = path });
-
-        _explicitlyRemovedSourceKeys.Remove(group.SourceKey);
-        ApplyFilter();
-        await SaveSelectionAsync();
+        if (path != null && row.RuleGroup == group)
+            await ChangeGroupPathAsync(row, path, directory: false, remove: false);
     }
 
     private static async Task<string?> PickExecutableAsync(string? title = null)
@@ -1267,25 +1228,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         picker.FileTypeFilter.Add(".exe");
         var file = await picker.PickSingleFileAsync();
         return file?.Path;
-    }
-
-    private async Task RemoveSelectedGroupAsync(ProcessGroup group)
-    {
-        if (!ProcessGroups.Remove(group))
-            return;
-
-        _explicitlyRemovedSourceKeys.Add(group.SourceKey);
-        if (group.SourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            foreach (var app in _allApps.Where(app =>
-                         CreateAppSourceKey(app.InstallPath).Equals(group.SourceKey, StringComparison.OrdinalIgnoreCase)))
-                app.IsSelected = false;
-        }
-
-        _routingManager.StatusText = $"已取消勾选 {group.GroupName}";
-        ApplicationSelectionStatusText = string.Empty;
-        ApplyFilter();
-        await SaveSelectionAsync();
     }
 
     private static IEnumerable<string> EnumerateExesSafe(
@@ -1416,33 +1358,36 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 executableNames[appPath] = executableName;
         }
 
-        var persistedGroups = CopySavedGroups(settings.Routing.ProcessGroups);
+        var rules = settings.Routing.ApplicationRules;
         foreach (var sourceKey in _explicitlyRemovedSourceKeys)
-            persistedGroups.Remove(sourceKey);
+            rules.Remove(sourceKey);
 
         foreach (var group in ProcessGroups.Where(group => !string.IsNullOrWhiteSpace(group.SourceKey)))
         {
+            if (group.RoutingRule is { } rule)
+            {
+                rules[group.SourceKey] = rule;
+                continue;
+            }
             var selectedPaths = group.Processes
                 .Where(process => process.IsSelected && File.Exists(process.FullPath))
                 .Select(process => process.FullPath)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (persistedGroups.TryGetValue(group.SourceKey, out var previouslySavedPaths))
+            if (rules.TryGetValue(group.SourceKey, out var previous))
             {
                 selectedPaths = selectedPaths
-                    .Concat(previouslySavedPaths.Where(path => !File.Exists(path)))
+                    .Concat(previous.Executables.Where(path => !File.Exists(path)))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
             }
 
             if (selectedPaths.Count == 0)
-                persistedGroups.Remove(group.SourceKey);
+                rules.Remove(group.SourceKey);
             else
-                persistedGroups[group.SourceKey] = selectedPaths;
+                rules[group.SourceKey] = new ApplicationRoutingRule { Executables = selectedPaths };
         }
-
-        settings.Routing.ProcessGroups = persistedGroups;
 
         try
         {
@@ -1502,6 +1447,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (row.FixedExecutables == null && !Directory.Exists(row.InstallPath))
                 return ([], "无法访问此文件夹");
 
+            if (row.InstalledApp is { HasDedicatedDirectory: false, IdentityKeys.Count: > 0 } app)
+                return GetDeclaredExecutablePath(app) is { } primary && File.Exists(primary)
+                    ? (CreateProcessEntries([primary]), string.Empty)
+                    : ([], "无法确认专用目录，请手动添加应用的 EXE");
+
             IEnumerable<string> paths = row.FixedExecutables != null
                 ? row.FixedExecutables.Where(path =>
                 {
@@ -1524,60 +1474,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 #pragma warning restore VSTHRD103
     }
 
-    private static string CreateAppSourceKey(string installPath) => AppSourcePrefix + NormalizePath(installPath);
-
-    private static string NormalizePath(string path)
-    {
-        try
-        {
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
-        }
-        catch
-        {
-            return path.Trim();
-        }
-    }
-
-    private static (ApplicationTargetKind Kind, string Path) GetTargetLocation(string sourceKey)
-    {
-        if (sourceKey.StartsWith(DirectorySourcePrefix, StringComparison.OrdinalIgnoreCase))
-            return (ApplicationTargetKind.Directory, sourceKey[DirectorySourcePrefix.Length..]);
-        if (sourceKey.StartsWith(FileSourcePrefix, StringComparison.OrdinalIgnoreCase))
-            return (ApplicationTargetKind.Executable, sourceKey[FileSourcePrefix.Length..]);
-        return (ApplicationTargetKind.InstalledApplication,
-            sourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase)
-                ? sourceKey[AppSourcePrefix.Length..] : sourceKey);
-    }
-
     private static string GetTargetName(string path)
     {
         var name = Path.GetFileName(path);
         return string.IsNullOrWhiteSpace(name) ? path : name;
-    }
-
-    private static Dictionary<string, List<string>> CopySavedGroups(Dictionary<string, List<string>> groups)
-    {
-        var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (sourceKey, paths) in groups)
-        {
-            var (kind, path) = GetTargetLocation(sourceKey);
-            // Older source keys could drop the separator on a drive root.
-            if (kind != ApplicationTargetKind.Executable && path.Length == 2 && path[1] == ':')
-                path += Path.DirectorySeparatorChar;
-            var key = kind switch
-            {
-                ApplicationTargetKind.Directory => DirectorySourcePrefix + NormalizePath(path),
-                ApplicationTargetKind.Executable => FileSourcePrefix + NormalizePath(path),
-                _ when sourceKey.StartsWith(AppSourcePrefix, StringComparison.OrdinalIgnoreCase) => CreateAppSourceKey(path),
-                _ => sourceKey
-            };
-            if (result.TryGetValue(key, out var existing))
-                existing.AddRange(paths.Where(path => !existing.Contains(path, StringComparer.OrdinalIgnoreCase)));
-            else
-                result.Add(key, [.. paths]);
-        }
-
-        return result;
     }
 
     private static void RestorePathsInto(IEnumerable<string> paths, ProcessGroup group)
@@ -1593,11 +1493,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private sealed record HomeInitializationSnapshot(
         HashSet<string> SavedPaths,
-        Dictionary<string, List<string>> SavedGroups,
         Dictionary<string, List<string>?> ManualTargets,
         Dictionary<string, List<string>> ApplicationIdentities,
         Dictionary<string, string> ApplicationExecutableNames,
-        Dictionary<string, ApplicationLaunchPreferences> ApplicationLaunch);
+        Dictionary<string, ApplicationRoutingRule> Rules);
 
     private sealed record HomeInitializationResult(
         List<InstalledApp> Apps,

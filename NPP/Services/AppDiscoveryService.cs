@@ -135,11 +135,14 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                     }
 
                     stats.Resolved++;
+                    var executable = ResolveExePath(displayIcon);
                     var app = new InstalledApp
                     {
                         Name = displayName,
                         InstallPath = installPath,
-                        ExePath = ResolveExePath(displayIcon),
+                        HasDedicatedDirectory = IsDedicatedDirectory(installPath, displayName, executable,
+                            !string.IsNullOrWhiteSpace(installLocation) && Directory.Exists(installLocation)),
+                        ExePath = executable,
                         IconLocation = ParseRegistryIconLocation(displayIcon),
                         IdentityKeys = { CreateIdentityKey("registry-key", rootKey.Name, keyPath, subKeyName) }
                     };
@@ -199,6 +202,8 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                         {
                             Name = Path.GetFileNameWithoutExtension(lnk),
                             InstallPath = installPath,
+                            HasDedicatedDirectory = IsDedicatedDirectory(installPath,
+                                Path.GetFileNameWithoutExtension(lnk), targetPath, false),
                             ExePath = targetPath,
                             IconLocation = iconLocation,
                             LaunchTarget = new ApplicationLaunchTarget(targetPath, ShortcutPath: lnk),
@@ -265,6 +270,7 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                         {
                             Name = GetApplicationDisplayName(application, fallbackName),
                             InstallPath = installPath,
+                            HasDedicatedDirectory = true,
                             ExePath = exePath
                         };
                         var applicationId = application.Attribute("Id")?.Value;
@@ -277,8 +283,11 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
                             if (visualElements is not null &&
                                 !string.Equals(visualElements.Attribute("AppListEntry")?.Value, "none",
                                     StringComparison.OrdinalIgnoreCase))
+                            {
                                 app.LaunchTarget = new ApplicationLaunchTarget(exePath,
                                     $"{packageFamilyName}!{applicationId}");
+                                app.PackageLogoResource = visualElements.Attribute("Square44x44Logo")?.Value;
+                            }
                         }
                         AddOrMergeApp(apps, app, stats);
                     }
@@ -296,6 +305,39 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
         });
     }
 
+    private static bool IsDedicatedDirectory(string directory, string name, string? executable, bool declared)
+    {
+        if (!Path.IsPathFullyQualified(directory) || Path.GetDirectoryName(directory) is null) return false;
+        foreach (var folder in SharedFolders)
+            if (directory.Equals(folder, StringComparison.OrdinalIgnoreCase)) return false;
+        var leaf = Path.GetFileName(directory);
+        if (leaf.Equals("Programs", StringComparison.OrdinalIgnoreCase) ||
+            leaf.Equals("WindowsApps", StringComparison.OrdinalIgnoreCase) ||
+            leaf.Equals("Downloads", StringComparison.OrdinalIgnoreCase)) return false;
+        if (declared) return true;
+        // Shortcut targets can be shared launchers. Require a product-specific parent.
+        static string ProductName(string value) => string.Concat(value.Where(char.IsLetterOrDigit));
+        var product = ProductName(leaf);
+        return product.Length > 0 && (product.Equals(ProductName(name), StringComparison.OrdinalIgnoreCase) ||
+            (executable is not null && product.Equals(ProductName(Path.GetFileNameWithoutExtension(executable)),
+                StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static readonly string[] SharedFolders =
+    [
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        Path.TrimEndingDirectorySeparator(Path.GetTempPath())
+    ];
+
     private static void AddOrMergeApp(Dictionary<string, InstalledApp> apps, InstalledApp app, DiscoveryStats stats)
     {
         if (apps.TryAdd(app.InstallPath, app))
@@ -305,12 +347,22 @@ public sealed class AppDiscoveryService : IAppDiscoveryService
         }
 
         var existing = apps[app.InstallPath];
+        if (existing.ExePath is not null && app.ExePath is not null &&
+            !existing.ExePath.Equals(app.ExePath, StringComparison.OrdinalIgnoreCase) &&
+            !existing.Name.Equals(app.Name, StringComparison.OrdinalIgnoreCase))
+            existing.HasConflictingEntries = true;
+        existing.ExePath ??= app.ExePath;
+        existing.HasDedicatedDirectory = !existing.HasConflictingEntries &&
+            (existing.HasDedicatedDirectory || app.HasDedicatedDirectory);
         existing.IdentityKeys.UnionWith(app.IdentityKeys);
         existing.IconLocation ??= app.IconLocation;
         if (app.LaunchTarget is { } target &&
             (existing.LaunchTarget is null ||
              (target.AppUserModelId is not null && existing.LaunchTarget.AppUserModelId is null)))
+        {
             existing.LaunchTarget = target;
+            existing.PackageLogoResource = app.PackageLogoResource;
+        }
         stats.Duplicate++;
     }
 

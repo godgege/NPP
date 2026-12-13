@@ -15,7 +15,7 @@ public sealed class NativeProcessRedirector : IRoutingBackend
     public bool IsActive { get; private set; }
 
     public NativeProcessRedirector(string applicationDirectory, params string[] bypassDirectories)
-        : this([applicationDirectory, .. bypassDirectories], new RedirectorApi(),
+        : this([applicationDirectory, .. bypassDirectories], new RedirectorApi(applicationDirectory),
             token => WindowsRoutingPlatform.PrepareAsync(applicationDirectory, token), ResolveAsync) { }
 
     internal NativeProcessRedirector(string[] bypassDirectories, IRedirectorApi api,
@@ -50,8 +50,10 @@ public sealed class NativeProcessRedirector : IRoutingBackend
         Set(RedirectorOption.Username, string.Empty);
         Set(RedirectorOption.Password, string.Empty);
         Set(RedirectorOption.ClearRules, string.Empty);
-        var rulePaths = request.ExecutablePaths.ToArray();
-        foreach (var path in rulePaths) Set(RedirectorOption.AddProcessRule, ProcessPathRules.ForExecutable(path));
+        var rulePaths = request.RulePaths();
+        var owners = rulePaths.Select(path => request.RuleOwners.GetValueOrDefault(path, string.Empty)).ToArray();
+        if (!_api.SetPathRules(rulePaths, owners, live: false))
+            throw new InvalidOperationException("重定向器拒绝程序路径规则。");
         foreach (var directory in _bypassDirectories.Distinct(StringComparer.OrdinalIgnoreCase))
             Set(RedirectorOption.AddBypassRule, ProcessPathRules.ForDirectory(directory));
         cancellationToken.ThrowIfCancellationRequested();
@@ -65,6 +67,21 @@ public sealed class NativeProcessRedirector : IRoutingBackend
         }
         cancellationToken.ThrowIfCancellationRequested();
     }
+
+    public Task ReplaceRulesAsync(IReadOnlyDictionary<string, string> rules, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var paths = rules.Keys.ToArray();
+            var owners = paths.Select(path => rules[path]).ToArray();
+            lock (_ruleLock)
+            {
+                if (!IsActive) throw new InvalidOperationException("分流已停止。");
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_api.SetPathRules(paths, owners, live: true))
+                    throw new InvalidOperationException("重定向器未能替换分流规则。");
+                _rulePaths = paths;
+            }
+        }, cancellationToken);
 
     public Task AddExecutablePathsAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
     {

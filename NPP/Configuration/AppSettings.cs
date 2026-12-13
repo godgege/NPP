@@ -8,11 +8,10 @@ public sealed class AppSettings
 {
     public const int CurrentSchemaVersion = 1;
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public int DataVersion { get; set; }
     public bool RunAtStartup { get; set; } = true;
     public bool MinimizeWhenStarted { get; set; }
     public bool ExitWhenClosed { get; set; } = true;
-    public bool CheckUpdateWhenOpened { get; set; } = true;
-    public bool CheckBetaUpdate { get; set; }
     public string Language { get; set; } = "System";
     public RoutingPreferences Routing { get; set; } = new();
     public NodePreferences Nodes { get; set; } = new();
@@ -31,37 +30,38 @@ public sealed class AppSettings
         Routing ??= new();
         Nodes ??= new();
         Routing.Advanced ??= new();
-        Routing.ProxyHost = Routing.UseLocalhost ? "127.0.0.1"
-            : string.IsNullOrWhiteSpace(Routing.ProxyHost) ? "127.0.0.1" : Routing.ProxyHost.Trim();
-        Routing.UseLocalhost = false;
+        Routing.ProxyHost = string.IsNullOrWhiteSpace(Routing.ProxyHost) ? "127.0.0.1" : Routing.ProxyHost.Trim();
         Routing.ProxyPort = string.IsNullOrWhiteSpace(Routing.ProxyPort) ? "10808" : Routing.ProxyPort.Trim();
         Routing.ApplicationDirectories = NormalizeSelectionPaths(Routing.ApplicationDirectories ?? []);
         Routing.SelectedApplicationIdentities = NormalizeApplicationIdentities(Routing.SelectedApplicationIdentities);
         Routing.SelectedApplicationExecutableNames = NormalizeApplicationExecutableNames(Routing.SelectedApplicationExecutableNames);
-        var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, paths) in Routing.ProcessGroups ?? [])
+        Routing.ManualApplicationTargets = NormalizeManualApplicationTargets(Routing.ManualApplicationTargets);
+        var rules = new Dictionary<string, ApplicationRoutingRule>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (source, rule) in Routing.ApplicationRules ?? [])
         {
-            if (string.IsNullOrWhiteSpace(key)) continue;
-            groups[key] = NormalizeSelectionPaths((groups.GetValueOrDefault(key) ?? []).Concat(paths ?? []));
+            if (rule is null) continue;
+            var key = NormalizeRuleSource(source);
+            if (key is null) continue;
+            var directories = NormalizeRulePaths(rule.Directories);
+            var files = NormalizeRulePaths(rule.Executables)
+                .Where(path => path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (directories.Count > 0 || files.Count > 0)
+                rules[key] = new ApplicationRoutingRule { Directories = directories, Executables = files };
         }
-        Routing.ProcessGroups = groups;
-        Routing.ManualApplicationTargets = NormalizeManualApplicationTargets(Routing.ManualApplicationTargets, groups);
+        Routing.ApplicationRules = rules;
         var launchRules = new Dictionary<string, ApplicationLaunchPreferences>(StringComparer.OrdinalIgnoreCase);
         foreach (var (sourceKey, rule) in Routing.ApplicationLaunch ?? [])
         {
             if (rule is null) continue;
-            var key = NormalizeManualApplicationSource(sourceKey, out var isDirectory);
-            var isManual = key is not null;
-            if (isManual && !Routing.ManualApplicationTargets.ContainsKey(key!)) continue;
-            if (!isManual && sourceKey.StartsWith("app|", StringComparison.OrdinalIgnoreCase) &&
-                NormalizeAbsoluteApplicationPath(sourceKey[4..].Trim()) is { } installPath)
-                key = "app|" + installPath;
+            var key = NormalizeRuleSource(sourceKey);
             if (key is null) continue;
+            var isManual = !key.StartsWith("app|", StringComparison.OrdinalIgnoreCase);
+            if (isManual && !Routing.ManualApplicationTargets.ContainsKey(key)) continue;
 
             var executable = rule.ExecutablePath is { } path &&
                 Path.GetExtension(path.Trim()).Equals(".exe", StringComparison.OrdinalIgnoreCase)
                 ? NormalizeAbsoluteApplicationPath(path.Trim()) : null;
-            var directory = isManual && !isDirectory && rule.RoutingDirectory is { } scope
+            var directory = key.StartsWith("file|", StringComparison.OrdinalIgnoreCase) && rule.RoutingDirectory is { } scope
                 ? NormalizeAbsoluteApplicationPath(scope.Trim()) : null;
             launchRules[key] = rule with { ExecutablePath = executable, RoutingDirectory = directory };
         }
@@ -72,6 +72,10 @@ public sealed class AppSettings
 
     private static List<string> NormalizeSelectionPaths(IEnumerable<string> paths) => paths
         .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private static List<string> NormalizeRulePaths(List<string>? paths) =>
+        NormalizeSelectionPaths(paths ?? []).Select(path => NormalizeAbsoluteApplicationPath(path.Trim()))
+            .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private static Dictionary<string, List<string>> NormalizeApplicationIdentities(
         Dictionary<string, List<string>>? savedIdentities)
@@ -114,7 +118,7 @@ public sealed class AppSettings
     }
 
     private static Dictionary<string, List<string>?> NormalizeManualApplicationTargets(
-        Dictionary<string, List<string>?>? savedTargets, Dictionary<string, List<string>> groups)
+        Dictionary<string, List<string>?>? savedTargets)
     {
         var targets = new Dictionary<string, List<string>?>(StringComparer.OrdinalIgnoreCase);
         foreach (var (sourceKey, paths) in savedTargets ?? [])
@@ -127,15 +131,15 @@ public sealed class AppSettings
                 targets[key] = NormalizeSelectionPaths((existing ?? []).Concat(paths));
         }
 
-        var knownKeys = targets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var (sourceKey, paths) in groups)
-        {
-            if (paths.Count == 0) continue;
-            var key = NormalizeManualApplicationSource(sourceKey, out var isDirectory);
-            if (key is not null && isDirectory && !knownKeys.Contains(key))
-                targets[key] = NormalizeSelectionPaths((targets.GetValueOrDefault(key) ?? []).Concat(paths));
-        }
         return targets;
+    }
+
+    internal static string? NormalizeRuleSource(string sourceKey)
+    {
+        if (!sourceKey.StartsWith("app|", StringComparison.OrdinalIgnoreCase))
+            return NormalizeManualApplicationSource(sourceKey, out _);
+        var root = NormalizeAbsoluteApplicationPath(sourceKey[4..].Trim());
+        return root == null ? null : "app|" + root;
     }
 
     private static string? NormalizeManualApplicationSource(string sourceKey, out bool isDirectory)

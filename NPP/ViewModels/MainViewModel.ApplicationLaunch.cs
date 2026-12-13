@@ -5,6 +5,7 @@ using NPP.Routing;
 using NPP.Routing.Connectivity;
 using NPP.Services;
 using Serilog;
+using static NPP.Models.ApplicationSelection;
 
 namespace NPP.ViewModels;
 
@@ -96,12 +97,21 @@ public partial class MainViewModel
                 return;
             }
 
-            var entries = await Task.Run(() => CreateProcessEntries(EnumerateManualApplicationExecutables(
-                row.InstallPath, directory, cancellation.Token)), cancellation.Token);
+            var previous = row.RuleGroup?.RoutingRule;
+            var directories = (previous?.Directories ?? []).Where(path =>
+                !path.Equals(row.RoutingDirectory, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (directory != null && !directories.Contains(directory, StringComparer.OrdinalIgnoreCase))
+                directories.Insert(0, directory);
+            var scope = new ApplicationRoutingRule
+            {
+                Directories = directories, Executables = previous?.Executables ?? [row.InstallPath]
+            };
+            var replacement = new ProcessGroup { GroupName = row.Name, SourceKey = row.SourceKey };
+            await Task.Run(() => SetGroupScope(replacement, scope, cancellation.Token), cancellation.Token);
             if (cancellation.IsCancellationRequested || !CanCommitConfiguration || !IsCurrentApplicationRow(row))
                 return;
 
-            if (entries.Count == 0)
+            if (!File.Exists(row.InstallPath))
             {
                 ApplicationSelectionStatusText = "找不到此 EXE";
                 return;
@@ -109,8 +119,8 @@ public partial class MainViewModel
 
             if (row.RuleGroup is { } group)
             {
-                group.Processes.ReplaceAll(entries);
-                _appState.Settings.Routing.ProcessGroups[row.SourceKey] = entries.Select(entry => entry.FullPath).ToList();
+                ProcessGroups[ProcessGroups.IndexOf(group)] = replacement;
+                row.RuleGroup = replacement;
             }
 
             SaveApplicationLaunchConfiguration(row, GetApplicationLaunchPreferences(row) with { RoutingDirectory = directory });
@@ -185,8 +195,11 @@ public partial class MainViewModel
     }
 
     private static bool IsRoutedExecutable(ApplicationListItem row, string path) =>
-        row.RuleGroup?.Processes.Any(process => process.IsSelected &&
-            process.FullPath.Equals(path, StringComparison.OrdinalIgnoreCase)) == true;
+        row.RuleGroup is { } group && IsRoutedExecutable(group, path);
+
+    private static bool IsRoutedExecutable(ProcessGroup group, string path) =>
+        group.ExactPaths.Contains(path, StringComparer.OrdinalIgnoreCase) ||
+        group.RoutingRule?.Directories.Any(directory => IsWithinInstallPath(directory, path)) == true;
 
     private void UpdateApplicationLaunchAvailability(ApplicationListItem row) =>
         row.SetLaunchAvailability(CanBrowseApplications, CanEditConfiguration ||
@@ -201,6 +214,7 @@ public partial class MainViewModel
         var session = new CancellationTokenSource();
         _applicationLaunchSession = session;
         _applicationLaunchEndpoint = endpoint;
+        UpdateApplicationLaunchMonitor();
         UpdateRuleEditState();
         if (launchAutomatically)
             _ = TrackBackgroundOperationAsync(AutoStartApplicationsAsync(endpoint, session.Token));
@@ -305,7 +319,11 @@ public partial class MainViewModel
         if (_applicationLaunchMonitor is { } monitor)
         {
             monitor.Interval = TimeSpan.FromSeconds(2);
-            monitor.Tick += async (_, _) => await RefreshApplicationLaunchStatesAsync();
+            monitor.Tick += async (_, _) =>
+            {
+                await RefreshApplicationLaunchStatesAsync();
+                await CheckForMissingInstallationAsync();
+            };
         }
     }
 
@@ -314,7 +332,8 @@ public partial class MainViewModel
         if (_applicationLaunchMonitor is not { } monitor)
             return;
 
-        if (!_isShuttingDown && _applicationRows.Values.Any(row => row.IsSelected && row.LaunchTarget is not null))
+        if (!_isShuttingDown && _applicationRows.Values.Any(row => row.IsSelected &&
+            (row.LaunchTarget is not null || (IsRoutingRunning && TracksInstallRoot(row)))))
         {
             if (!monitor.IsRunning)
                 monitor.Start();

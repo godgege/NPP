@@ -40,7 +40,8 @@ $checks = [pscustomobject]@{
     NormalShutdownClosedBothProcesses = $true
     SavedSettingsRestoredExactly = [Convert]::ToBase64String([IO.File]::ReadAllBytes($settingsPath)) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes($original))
     OriginalProxyPortRestored = $restored.routing.proxyPort -eq $before.routing.proxyPort
-    OriginalRuleSetRestored = @($restored.routing.processGroups.PSObject.Properties).Count -eq @($before.routing.processGroups.PSObject.Properties).Count
+    OriginalRuleSetRestored = @($restored.routing.applicationRules.PSObject.Properties).Count -eq @($before.routing.applicationRules.PSObject.Properties).Count -and
+        @($restored.routing.processGroups.PSObject.Properties).Count -eq @($before.routing.processGroups.PSObject.Properties).Count
     OriginalNodeAutoStartRestored = $restored.nodes.startWithNpp -eq $before.nodes.startWithNpp
     NoClientLeftRunning = @(Get-Process v2rayN -ErrorAction SilentlyContinue).Count -eq 0
     ClientCacheRetained = Test-Path (Join-Path $env:LOCALAPPDATA 'NPP\clients\v2rayN\v2rayN.exe')

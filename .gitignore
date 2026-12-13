@@ -1,6 +1,8 @@
 /.vs
 /.idea
 /dist/
+*.pfx
+*.p12
 /Tests/results/
 /NPP.Nodes/V2rayN/client/
 /NPP.Nodes/V2rayN/.v2rayN-*/

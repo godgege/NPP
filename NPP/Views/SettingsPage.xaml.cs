@@ -21,9 +21,18 @@ public sealed partial class SettingsPage : Page
         InitializeComponent();
     }
 
-    private void SettingsPage_Loaded(object sender, RoutedEventArgs e)
+    private async void SettingsPage_Loaded(object sender, RoutedEventArgs e)
     {
         ApplyAdaptiveLayout(ActualWidth);
+        await ViewModel.RefreshStartupAsync();
+    }
+
+    private async void RunAtStartup_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleSwitch toggle || !ViewModel.CanChangeStartup || toggle.IsOn == ViewModel.RunAtStartup)
+            return;
+        await ViewModel.RefreshStartupAsync(toggle.IsOn);
+        toggle.IsOn = ViewModel.RunAtStartup;
     }
 
     private void SettingsPage_SizeChanged(object sender, SizeChangedEventArgs e)

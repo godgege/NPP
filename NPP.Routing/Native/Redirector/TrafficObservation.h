@@ -20,5 +20,7 @@ private:
 };
 
 string ReadDnsQuestion(string_view packet);
+void WriteRuleMatch(ENDPOINT_ID id, DWORD processId, const wstring& processName,
+	const wchar_t* source, const wstring& target = {}) noexcept;
 void WriteTrafficObservation(const char* kind, ENDPOINT_ID id, DWORD processId,
 	const wstring& processName, const SOCKADDR_IN6& target, const char* protocol, const string& host) noexcept;

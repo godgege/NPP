@@ -15,6 +15,8 @@
     <Compile Include="..\..\NPP\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
     <Compile Include="..\..\NPP\Crash\*.cs" Link="Crash\%(Filename)%(Extension)" />
     <Compile Include="..\..\NPP\Models\ApplicationState.cs" Link="ApplicationState.cs" />
+    <Compile Include="..\..\NPP\Models\ApplicationSelection.cs" Link="ApplicationSelection.cs" />
+    <Compile Include="..\..\NPP\Models\InstalledApp.cs" Link="InstalledApp.cs" />
     <Compile Include="..\..\NPP\Models\ApplicationVersion.cs" Link="ApplicationVersion.cs" />
     <Compile Include="..\..\NPP\Services\UiLogSink.cs" Link="UiLogSink.cs" />
   </ItemGroup>

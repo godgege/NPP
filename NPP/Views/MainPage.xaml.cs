@@ -113,7 +113,13 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
             return;
         }
 
-        await row.LoadIconAsync();
+        await row.LoadIconAsync(sender.ActualTheme);
+    }
+
+    private async void ApplicationIcon_ActualThemeChanged(FrameworkElement sender, object args)
+    {
+        if (sender.IsLoaded && sender.DataContext is ApplicationListItem row)
+            await row.LoadIconAsync(sender.ActualTheme);
     }
 
     private async void AppCheckBox_Click(object sender, RoutedEventArgs e)
@@ -343,6 +349,18 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
     {
         if (sender is Button { Tag: ApplicationListItem row })
             await ViewModel.RemoveApplicationEntryAsync(row);
+    }
+
+    private async void AddGroupDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ApplicationListItem row })
+            await ViewModel.PickGroupDirectoryAsync(row);
+    }
+
+    private async void RemoveRulePath_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ApplicationRulePath path })
+            await ViewModel.ChangeGroupPathAsync(path.Row, path.Path, path.IsDirectory, remove: true);
     }
 
     private void AddExeToGroup_Click(object sender, RoutedEventArgs e)
