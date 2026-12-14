@@ -19,7 +19,7 @@ public sealed class ApplicationListItem(
 {
     private const int InboundSampleLimit = 60;
     private Queue<double>? _inboundSamples;
-    private PointCollection? _inboundPoints;
+    private List<Point>? _inboundPoints;
     private string _inboundRate = "0 B/s";
     private IReadOnlyList<ProcessEntry>? _previewExecutables;
     private string _previewMessage = string.Empty;
@@ -132,7 +132,9 @@ public sealed class ApplicationListItem(
     }
 
     public bool IsSelected => RuleGroup != null;
-    public PointCollection? InboundPoints => _inboundPoints;
+
+    // A WinUI PointCollection belongs to one Polyline. A recycled row can bind to a new one.
+    public PointCollection? InboundPoints => _inboundPoints is { } points ? [.. points] : null;
     public string InboundRate => _inboundRate;
     public Visibility InboundTrafficVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
 
@@ -145,7 +147,7 @@ public sealed class ApplicationListItem(
 
         SetProperty(ref _inboundRate, $"{RoutingManager.FormatBytes((ulong)bytesPerSecond)}/s", nameof(InboundRate));
         var peak = Math.Max(1024, _inboundSamples.Max());
-        var points = new PointCollection();
+        var points = new List<Point>(InboundSampleLimit);
         var index = InboundSampleLimit - _inboundSamples.Count;
         if (index > 0)
         {

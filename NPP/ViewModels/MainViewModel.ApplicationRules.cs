@@ -84,7 +84,7 @@ public partial class MainViewModel
 
             ProcessGroups[ProcessGroups.IndexOf(group)] = replacement;
             row.SelectionMessage = string.Empty;
-            ApplyFilter();
+            RefreshApplicationRows();
             await SaveSelectionAsync();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

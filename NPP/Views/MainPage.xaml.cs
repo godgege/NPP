@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -41,6 +42,8 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         ViewModel.RoutingStartFailed += ViewModel_RoutingStartFailed;
         ViewModel.RoutingStopFailed -= ViewModel_RoutingStopFailed;
         ViewModel.RoutingStopFailed += ViewModel_RoutingStopFailed;
+        ViewModel.ApplicationSearchCleared -= ViewModel_ApplicationSearchCleared;
+        ViewModel.ApplicationSearchCleared += ViewModel_ApplicationSearchCleared;
         Connectivity.SetHomeEndpoint(ViewModel.ProxyHost, ViewModel.ProxyPort);
         TryMaterializeHomeContent();
         IsTabStop = true;
@@ -54,6 +57,7 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
         ViewModel.PropertyChanged -= ViewModel_PropertyChanged;
         ViewModel.RoutingStartFailed -= ViewModel_RoutingStartFailed;
         ViewModel.RoutingStopFailed -= ViewModel_RoutingStopFailed;
+        ViewModel.ApplicationSearchCleared -= ViewModel_ApplicationSearchCleared;
     }
 
     private void ViewModel_RoutingStartFailed(object? sender, string message)
@@ -61,6 +65,19 @@ public sealed partial class MainPage : Page, INotifyPropertyChanged
 
     private void ViewModel_RoutingStopFailed(object? sender, string message)
         => ShowRoutingFailure("无法停止分流", message);
+
+    private void ViewModel_ApplicationSearchCleared(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (!_isPageActive || !string.IsNullOrWhiteSpace(ViewModel.SearchText) ||
+                ApplicationList is not { IsLoaded: true } list || list.Items.Count == 0)
+                return;
+
+            list.UpdateLayout();
+            list.ScrollIntoView(list.Items[0], ScrollIntoViewAlignment.Leading);
+        });
+    }
 
     private void ShowRoutingFailure(string title, string message)
     {

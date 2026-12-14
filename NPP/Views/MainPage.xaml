@@ -419,7 +419,8 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <ListView Margin="0,6,0,0"
+                        <ListView x:Name="ApplicationList"
+                                  Margin="0,6,0,0"
                                   AutomationProperties.Name="应用列表"
                                   ItemsSource="{x:Bind ViewModel.FilteredApps}"
                                   ContainerContentChanging="ApplicationList_ContainerContentChanging"

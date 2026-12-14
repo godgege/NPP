@@ -7,6 +7,7 @@ using System.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
@@ -24,9 +25,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly RoutingManager _routingManager;
     private readonly SettingsStore _settingsStore;
     private readonly IAppDiscoveryService _appDiscovery;
+    private readonly DispatcherQueue? _dispatcherQueue;
     private const string Socks5Protocol = "SOCKS5";
     private List<InstalledApp> _allApps = new();
     private Dictionary<string, ApplicationListItem> _applicationRows = new(StringComparer.OrdinalIgnoreCase);
+    private ApplicationListItem[] _orderedApplicationRows = [];
+    private bool _applicationSearchQueued;
+    private bool _applicationSearchCleared;
     private readonly CancellationTokenSource _applicationPreviewCancellation = new();
     private CancellationTokenSource? _saveCts;
     private readonly object _operationSync = new();
@@ -177,6 +182,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public event EventHandler<string>? RoutingStartFailed;
     public event EventHandler<string>? RoutingStopFailed;
+    internal event EventHandler? ApplicationSearchCleared;
 
     public MainViewModel(ApplicationState appState, RoutingManager routingManager, SettingsStore settingsStore,
         IAppDiscoveryService appDiscovery)
@@ -185,6 +191,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _routingManager = routingManager;
         _settingsStore = settingsStore;
         _appDiscovery = appDiscovery;
+        _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
         _routingManager.PropertyChanged += RoutingManager_PropertyChanged;
         _routingManager.RuleDownloadRatesUpdated += UpdateRuleDownloadRates;
         InitializeApplicationLaunchMonitor();
@@ -308,6 +315,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _allApps = [];
         _applicationRows.Clear();
+        _orderedApplicationRows = [];
         FilteredApps.Clear();
         ProcessGroups.Clear();
         _explicitlyRemovedSourceKeys.Clear();
@@ -336,7 +344,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 ProcessGroups.Add(group);
 
             ApplyApplicationRuleChanges(result.Changes);
-            ApplyFilter();
+            RefreshApplicationRows();
             _homeInitializationSucceeded = true;
             HomeLoadError = string.Empty;
             if (canReconcile && (result.Changes.HasChanges || _allApps.Any(NeedsSelectionMetadata)))
@@ -348,6 +356,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _homeInitializationSucceeded = false;
             _allApps = [];
             _applicationRows.Clear();
+            _orderedApplicationRows = [];
             FilteredApps.Clear();
             ProcessGroups.Clear();
             HomeLoadError = "应用列表加载失败，请检查系统权限后重试";
@@ -616,7 +625,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 ApplyApplicationRuleChanges(changes);
                 await SaveSelectionAsync();
             }
-            ApplyFilter();
+            RefreshApplicationRows();
             ApplicationSelectionStatusText = $"应用列表已刷新 · {apps.Count} 个应用";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -671,13 +680,33 @@ public partial class MainViewModel : ObservableObject, IDisposable
         settings.Routing.SelectedApplicationExecutableNames.Clear();
         settings.Routing.ApplicationRules.Clear();
         ApplicationSelectionStatusText = "已清除勾选";
-        ApplyFilter();
+        RefreshApplicationRows();
         _ = TrackBackgroundOperationAsync(SaveSelectionAsync());
     }
 
-    partial void OnSearchTextChanged(string value)
+    partial void OnSearchTextChanged(string? oldValue, string newValue)
     {
-        ApplyFilter();
+        if (_isShuttingDown)
+            return;
+
+        _applicationSearchCleared = string.IsNullOrWhiteSpace(newValue) &&
+                                    (_applicationSearchCleared || !string.IsNullOrWhiteSpace(oldValue));
+        if (_applicationSearchQueued)
+            return;
+
+        if (_dispatcherQueue is null)
+        {
+            ApplyApplicationSearch();
+            return;
+        }
+
+        // Update the virtualized list after the text input callback returns.
+        _applicationSearchQueued = _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _applicationSearchQueued = false;
+            if (!_isShuttingDown)
+                ApplyApplicationSearch();
+        });
     }
 
     private void RoutingManager_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -724,7 +753,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyFilter(string? addedSourceKey = null)
+    private void RefreshApplicationRows()
     {
         var groups = ProcessGroups.ToLookup(group => group.SourceKey, StringComparer.OrdinalIgnoreCase);
         var rows = new Dictionary<string, ApplicationListItem>(StringComparer.OrdinalIgnoreCase);
@@ -770,12 +799,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _applicationRows = rows;
-        UpdateApplicationLaunchMonitor();
-
-        var query = SearchText.Trim();
-        var visible = rows.Values
-            .Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                          row.InstallPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+        _orderedApplicationRows = rows.Values
             // 列表顺序。已勾选 → 手动添加的文件 → 手动添加的文件夹 → 自动发现的应用。
             .OrderBy(row => row switch
             {
@@ -787,19 +811,45 @@ public partial class MainViewModel : ObservableObject, IDisposable
             .ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(row => row.InstallPath, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (!FilteredApps.SequenceEqual(visible))
-        {
-            var addedIndex = addedSourceKey is not null && rows.TryGetValue(addedSourceKey, out var addedRow)
-                ? Array.IndexOf(visible, addedRow) : -1;
-            if (addedIndex >= 0 && FilteredApps.Count + 1 == visible.Length &&
-                FilteredApps.SequenceEqual(visible.Where((_, index) => index != addedIndex)))
-                FilteredApps.Insert(addedIndex, visible[addedIndex]);
-            else
-                FilteredApps.ReplaceAll(visible);
-            OnPropertyChanged(nameof(ApplicationListEmptyVisibility));
-        }
+        UpdateApplicationLaunchMonitor();
+        ApplyApplicationSearch();
         OnPropertyChanged(nameof(SelectedAppsTitle));
         OnPropertyChanged(nameof(ClearApplicationSelectionVisibility));
+    }
+
+    private void ApplyApplicationSearch()
+    {
+        var query = SearchText.Trim();
+        var visible = query.Length == 0 ? _orderedApplicationRows : _orderedApplicationRows
+            .Where(row => row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                          row.InstallPath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        // Keep the other containers in place when the visible list changes by one row.
+        var previousCount = FilteredApps.Count;
+        var sharedLength = Math.Min(previousCount, visible.Length);
+        var index = 0;
+        while (index < sharedLength && ReferenceEquals(FilteredApps[index], visible[index]))
+            index++;
+
+        if (index < previousCount || index < visible.Length)
+        {
+            if (visible.Length == previousCount + 1 && FilteredApps.Skip(index).SequenceEqual(visible.Skip(index + 1)))
+                FilteredApps.Insert(index, visible[index]);
+            else if (previousCount == visible.Length + 1 && FilteredApps.Skip(index + 1).SequenceEqual(visible.Skip(index)))
+                FilteredApps.RemoveAt(index);
+            else
+                FilteredApps.ReplaceAll(visible);
+
+            if (previousCount == 0 || visible.Length == 0)
+                OnPropertyChanged(nameof(ApplicationListEmptyVisibility));
+        }
+
+        if (_applicationSearchCleared)
+        {
+            _applicationSearchCleared = false;
+            ApplicationSearchCleared?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public async Task SetApplicationSelectedAsync(ApplicationListItem row, bool isSelected)
@@ -905,7 +955,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 app.IsSelected = true;
             _explicitlyRemovedSourceKeys.Remove(row.SourceKey);
             if (!applyLive) _routingManager.StatusText = $"已勾选 {row.Name}";
-            ApplyFilter();
+            RefreshApplicationRows();
             var saved = await SaveSelectionAsync();
             if (applyLive && !saved)
                 ApplicationSelectionStatusText = $"已添加分流规则 · {ApplicationSelectionStatusText}";
@@ -1153,7 +1203,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         ApplicationSelectionStatusText = $"已添加 {GetTargetName(normalizedPath)}";
-        ApplyFilter(addedSourceKey: sourceKey);
+        RefreshApplicationRows();
         await SaveSelectionAsync();
     }
 
@@ -1190,7 +1240,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             ApplicationSelectionStatusText = removeEntry ? $"已移除 {row.Name}" : $"已取消勾选 {row.Name}";
             if (!applyLive) _routingManager.StatusText = ApplicationSelectionStatusText;
-            ApplyFilter();
+            RefreshApplicationRows();
             if (!await SaveSelectionAsync() && applyLive)
                 ApplicationSelectionStatusText = $"已移除 {row.Name} · {ApplicationSelectionStatusText}";
         }

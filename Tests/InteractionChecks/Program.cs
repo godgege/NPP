@@ -44,6 +44,15 @@ internal static class InteractionChecks
         await store.LoadAsync();
     }
 
+    private static Task WaitForApplicationSearchAsync()
+    {
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.GetForCurrentThread().TryEnqueue(DispatcherQueuePriority.Low, () => completed.SetResult()))
+            throw new InvalidOperationException("Could not queue the application search check.");
+
+        return completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
     public static async Task RunAsync()
     {
         var results = Path.GetFullPath(Path.Combine("Tests", "results"));
@@ -164,7 +173,6 @@ internal static class InteractionChecks
                 "expanding a selected app while routing shows its exact edited rule membership");
             original.IsExpanded = false;
             viewModel.SearchText = "Original";
-            Check(viewModel.FilteredApps.Count == 1, "search remains usable while routing runs");
 
             var pending = new TaskCompletionSource<List<InstalledApp>>(TaskCreationOptions.RunContinuationsAsynchronously);
             catalog.Discover = token => pending.Task.WaitAsync(token);
@@ -189,6 +197,27 @@ internal static class InteractionChecks
                 "refresh exposes live selection for a new app while leaving its rule details read-only");
 
             var discovered = viewModel.FilteredApps.Single(app => app.InstallPath == newDirectory);
+            var unfiltered = viewModel.FilteredApps.ToArray();
+            var searchChanges = new List<NotifyCollectionChangedAction>();
+            void RecordSearchChange(object? sender, NotifyCollectionChangedEventArgs args) => searchChanges.Add(args.Action);
+            viewModel.FilteredApps.CollectionChanged += RecordSearchChange;
+            viewModel.SearchText = "no matching application";
+            viewModel.SearchText = "  nEw  ";
+            Check(viewModel.FilteredApps.SequenceEqual(unfiltered), "text input leaves the collection alone until the input callback returns");
+            await WaitForApplicationSearchAsync();
+            Check(viewModel.FilteredApps.Count == 1 && viewModel.FilteredApps[0] == discovered &&
+                  searchChanges.Count == 1 && searchChanges[0] == NotifyCollectionChangedAction.Remove,
+                "rapid input applies only the latest query to the existing application rows");
+
+            viewModel.SearchText = string.Empty;
+            await WaitForApplicationSearchAsync();
+            viewModel.FilteredApps.CollectionChanged -= RecordSearchChange;
+            Check(viewModel.FilteredApps.SequenceEqual(unfiltered) && viewModel.FilteredApps[0].IsSelected &&
+                  searchChanges.SequenceEqual(new[] { NotifyCollectionChangedAction.Remove, NotifyCollectionChangedAction.Add }) &&
+                  backend.IsActive && backend.StartCount == 1 && backend.AddedPaths.Count == 0 && backend.RemovedPaths.Count == 0,
+                "clearing search restores the same rows with selected apps first and leaves the running rules intact");
+            viewModel.SearchText = "Original";
+
             Check(!discovered.IsExpanded && !discovered.Executables.Any(),
                 "refresh leaves a newly discovered app collapsed with no executable preview");
             discovered.IsExpanded = true;
@@ -524,11 +553,16 @@ internal static class InteractionChecks
 
         check(manual.CanRemove && shared.CanRemove && uncheckedRow.CanRemove && !discovered.CanRemove,
             "only manually supplied entries offer removal during routing");
+        var listChanges = new List<NotifyCollectionChangedAction>();
+        void RecordChange(object? sender, NotifyCollectionChangedEventArgs args) => listChanges.Add(args.Action);
+        viewModel.FilteredApps.CollectionChanged += RecordChange;
         await viewModel.RemoveApplicationEntryAsync(uncheckedRow);
         await viewModel.RemoveApplicationEntryAsync(shared);
+        viewModel.FilteredApps.CollectionChanged -= RecordChange;
         check(!viewModel.FilteredApps.Contains(uncheckedRow) && !viewModel.FilteredApps.Contains(shared) &&
+              listChanges.Count == 2 && listChanges.All(action => action == NotifyCollectionChangedAction.Remove) &&
               backend.RemovedPaths.Count == 0 && discovered.IsSelected,
-            "removing unchecked or shared entries preserves the rules used by other applications");
+            "removing unchecked or shared entries removes only those rows and preserves the rules used by other applications");
 
         var settingsBeforeFailure = await File.ReadAllTextAsync(store.FileFullName);
         backend.BeforeRemove = _ => throw new IOException("simulated native removal failure");
