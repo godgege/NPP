@@ -2,14 +2,13 @@ using System.Security.Principal;
 using Microsoft.Win32;
 using Microsoft.Win32.TaskScheduler;
 using NPP.Models;
-using Windows.ApplicationModel;
 using ScheduledTask = Microsoft.Win32.TaskScheduler.Task;
 
 namespace NPP.Services;
 
 internal static class MsiStartupTask
 {
-    public static StartupTaskState ReadOrChange(ApplicationState state, bool? enable)
+    public static bool ReadOrChange(ApplicationState state, bool? enable)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var sid = identity.User ?? throw new InvalidOperationException("无法获取当前 Windows 用户 SID。");
@@ -20,7 +19,7 @@ internal static class MsiStartupTask
         using var task = service.GetTask(name);
         var active = IsRegistered(task, state, sid, account);
         if (enable is null)
-            return active ? StartupTaskState.Enabled : StartupTaskState.Disabled;
+            return active;
 
         using var folder = service.RootFolder;
         if (enable.Value && !active)
@@ -44,7 +43,7 @@ internal static class MsiStartupTask
         using var run = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", writable: true);
         run?.DeleteValue("NPP", throwOnMissingValue: false);
 
-        return enable.Value ? StartupTaskState.Enabled : StartupTaskState.Disabled;
+        return enable.Value;
     }
 
     private static TaskDefinition CreateDefinition(TaskService service, ApplicationState state, string account)

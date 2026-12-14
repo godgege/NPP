@@ -384,23 +384,6 @@ Check(portableData == portable && !File.Exists(Path.Combine(portable, "data", "s
     "a portable instance remains isolated from the installed profile");
 Check(!File.Exists(portableLog) && File.Exists(installedLog), "portable startup only cleans logs in its own profile");
 
-var packageState = Path.Combine(root, "Packages", "NPP_test", "LocalState");
-var legacyProfile = Path.Combine(localData, "NPP");
-var legacyGui = Directory.CreateDirectory(Path.Combine(legacyProfile, "clients", "v2rayN", "guiConfigs")).FullName;
-var legacyCore = Directory.CreateDirectory(Path.Combine(legacyProfile, "clients", "v2rayN", "bin")).FullName;
-File.WriteAllText(Path.Combine(legacyGui, "nodes.db"), "saved nodes");
-File.WriteAllText(Path.Combine(legacyCore, "test.exe"), "old runtime");
-var packageData = ApplicationData.Prepare(Path.Combine(portable, "current"), localData, packageState);
-var importedDatabase = Path.Combine(packageData, "clients", "v2rayN", "guiConfigs", "nodes.db");
-Check(packageData == packageState && File.Exists(Path.Combine(packageState, "data", "settings.json")) &&
-      File.ReadAllText(importedDatabase) == "saved nodes" &&
-      !Directory.Exists(Path.Combine(packageState, "clients", "v2rayN", "bin")) &&
-      !Directory.Exists(Path.Combine(packageState, "logging")),
-    "package identity uses LocalState and imports only legacy settings and v2rayN user configuration");
-File.Delete(importedDatabase);
-ApplicationData.Prepare(application, localData, packageState);
-Check(!File.Exists(importedDatabase) && File.ReadAllText(Path.Combine(legacyGui, "nodes.db")) == "saved nodes",
-    "MSIX updates retain package state and never overwrite or remove the legacy profile");
 var blocked = Path.Combine(root, "blocked-data");
 File.WriteAllText(blocked, "not a directory");
 var unwritable = new SettingsStore(new ApplicationState(application, state.ExecutablePath, blocked));

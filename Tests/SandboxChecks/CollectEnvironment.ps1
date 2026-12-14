@@ -11,6 +11,6 @@ $snapshot = [ordered]@{
     Routes = (route.exe print -4 | Out-String)
     Dns = @(Get-DnsClientServerAddress | Select-Object InterfaceAlias, AddressFamily, ServerAddresses)
     Processes = @(Get-Process NPP, v2rayN, xray, sing-box -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, Path)
-    Driver = @(Get-Service -Name netfilter2,NppRoutingFilter,NppRoutingDriverHost,NppRoutingDriverHostDev -ErrorAction SilentlyContinue | Select-Object Name, Status)
+    Driver = @(Get-Service -Name netfilter2,NppRoutingFilter -ErrorAction SilentlyContinue | Select-Object Name, Status)
 }
 $snapshot | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $OutputPath -Encoding UTF8

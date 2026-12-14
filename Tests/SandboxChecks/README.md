@@ -24,8 +24,6 @@ dotnet publish Tests/SandboxChecks/SandboxChecks.csproj -c Release -r win-x64 --
 
 `CollectEnvironment.ps1` 可在沙盒内采集系统代理、WinHTTP、路由、DNS、客户端进程和驱动状态，用于界面操作前后的对照。这里不包含任何第三方真实节点配置。
 
-`ExerciseNpp.ps1` 通过实际 NPP 程序验证自动加载规则、真实流量隔离、异常退出恢复和内置客户端 Job 清理，完成后恢复原始应用设置。`ExerciseInstaller.ps1 -PackagePath <开发MSIX> -CertificatePath <开发CER>` 仅在 Windows Sandbox 中运行。它打开开始菜单注册的应用，检查 LocalState，再从运行状态卸载，比较前后的驱动、服务、文件、持久防火墙规则、计划任务和旧版数据目录。传入 `-UpgradePackagePath` 和 `-UpgradeCertificatePath` 可测试升级保留节点配置。`-ExerciseRouting` 会在卸载前开启真实分流，配合 `-ProbePath <NPP.Sandbox.Checks.exe>` 检查选定进程的 TCP/UDP 流量。`-ExerciseNodes` 验证内置客户端随包退出。测试会移除自己临时信任的证书。
+`ExerciseNpp.ps1` 通过实际 NPP 程序验证自动加载规则、真实流量隔离、异常退出恢复和内置客户端 Job 清理，完成后恢复原始应用设置。
 
 全局 IPv6 UDP/DNS 测试要求系统具备可用的 IPv6 源地址和路由。只有链路本地地址、没有 IPv6 默认路由的沙盒会在 Winsock 发送之前报告 `NetworkUnreachable`；这种环境下不能把该项记为转发通过，也不应为了测试修改全局路由。`ipv6 <NPP程序目录> <结果目录>` 可分别诊断连接式 UDP 和 SendTo 的错误及 SOCKS 请求记录。
-
-安装包的 TCP/UDP 探针使用回环 SOCKS5 服务，并向测试专用地址发起连接。测试 UDP 需要沙盒具有可用 IPv4 路由，请保留默认网络；禁网沙盒可单独验证安装、数据迁移、登录启动和卸载。

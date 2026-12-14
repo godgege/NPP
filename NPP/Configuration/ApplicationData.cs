@@ -2,36 +2,21 @@ namespace NPP.Configuration;
 
 public static class ApplicationData
 {
-    public static string Resolve(string applicationDirectory, string localApplicationData, string? packageLocalState = null)
+    public static string Resolve(string applicationDirectory, string localApplicationData)
     {
-        if (packageLocalState is not null)
-            return Path.GetFullPath(packageLocalState);
         var parent = Directory.GetParent(applicationDirectory)?.FullName;
         return Path.GetFullPath(parent is not null && File.Exists(Path.Combine(parent, ".portable"))
             ? parent : Path.Combine(localApplicationData, "NPP"));
     }
 
-    public static string Prepare(string applicationDirectory, string localApplicationData, string? packageLocalState = null)
+    public static string Prepare(string applicationDirectory, string localApplicationData)
     {
         var parent = Directory.GetParent(applicationDirectory)?.FullName;
         var portable = parent is not null && File.Exists(Path.Combine(parent, ".portable"));
-        var target = Resolve(applicationDirectory, localApplicationData, packageLocalState);
+        var target = Resolve(applicationDirectory, localApplicationData);
         Directory.CreateDirectory(target);
         var marker = Path.Combine(target, ".data-imported-v1");
         if (File.Exists(marker)) return target;
-
-        if (packageLocalState is not null)
-        {
-            // The old MSI may still own its settings and runtime. Import user configuration only.
-            var legacy = Path.Combine(localApplicationData, "NPP");
-            if (!Directory.Exists(legacy))
-                legacy = Path.Combine(localApplicationData, "NetchX", "NPP");
-            CopyMissing(legacy, target, "data");
-            CopyMissing(legacy, target, Path.Combine("clients", "v2rayN", "guiConfigs"));
-            CopyMissing(legacy, target, Path.Combine("clients", "v2rayN", "guiBackups"));
-            File.WriteAllText(marker, "1");
-            return target;
-        }
 
         // Only these old locations are read for the first-run import.
         var previous = Path.Combine(localApplicationData, "NetchX", "NPP");

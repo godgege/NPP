@@ -30,7 +30,7 @@ public partial class App : Application
         var applicationDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory;
         Environment.CurrentDirectory = applicationDirectory;
         var dataDirectory = Configuration.ApplicationData.Resolve(applicationDirectory,
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), PackageInstallation.LocalStateDirectory);
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         State = new ApplicationState(applicationDirectory, executable, dataDirectory);
         Services = ConfigureServices();
     }
@@ -43,7 +43,7 @@ public partial class App : Application
             {
                 InitializeLogging();
                 Configuration.ApplicationData.Prepare(State.ApplicationDirectory,
-                    PackageInstallation.GetLegacyProfileDirectory(), PackageInstallation.LocalStateDirectory);
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
             });
             await Services.GetRequiredService<SettingsStore>().LoadAsync();
             if (!State.Settings.Language.Equals("System", StringComparison.OrdinalIgnoreCase))

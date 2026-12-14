@@ -32,7 +32,7 @@ jobs:
       - name: Validate release tag and build numbering
         shell: pwsh
         run: |
-          if ($env:RELEASE_VERSION -notmatch '^[vV]?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$') { throw 'Invalid SemVer release tag' }
+          if ($env:RELEASE_VERSION -notmatch '^[vV]?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?(?:\+[1-9][0-9]*)?$') { throw 'Invalid release tag. Use a single positive integer after +.' }
           .\Tests\BuildChecks\Run.ps1
 
       - name: Build the x64 MSI and portable ZIP

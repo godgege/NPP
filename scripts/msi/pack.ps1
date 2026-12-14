@@ -165,6 +165,8 @@ try {
         , @('ProductVersion', $productVersion)
         , @('UpgradeCode', $upgradeCode)
         , @('ARPNOMODIFY', '1')
+        # Keep Windows Installer Basic UI for installs and upgrades. Users launch NPP after setup.
+        # The custom actions support user data and login task cleanup on standalone uninstall only.
         , @('LIMITUI', '1')
         # Costing runs before the old MSI is removed. Install every bundled file
         # even when the existing copy has the same version.
@@ -217,7 +219,8 @@ try {
     )
     $summary = $database.SummaryInformation(12)
     $properties = @{
-        1 = 65001
+        # Windows Installer drops summary strings when persisted with UTF-8.
+        1 = 1252
         2 = 'Installation Database'
         3 = 'NPP'
         4 = 'NPP'

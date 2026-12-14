@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>NPP</AssemblyName>
-    <Version>1.7.0+78</Version>
+    <Version>1.7.0+79</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyTitle>NPP</AssemblyTitle>
     <Product>NPP</Product>
@@ -18,10 +18,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWinUI>true</UseWinUI>
-    <!-- Publish a self-contained desktop payload; scripts/msix/pack.ps1 adds MSIX identity. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <EnableMsixTooling>true</EnableMsixTooling>
     <DefineConstants>DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
@@ -31,15 +29,25 @@
   </PropertyGroup>
 
   <!-- Windows file versions store the build number in the fourth numeric field. -->
-  <PropertyGroup Condition="'$(FileVersion)' == ''">
-    <_NppBuildVersionPattern>^([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?\+(?:(?:[0-9A-Za-z.-]+\.)?build\.)?([1-9][0-9]*)(?:\.[1-9][0-9]*)?$</_NppBuildVersionPattern>
+  <PropertyGroup>
+    <_NppBuildVersionPattern>^([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z.-]+)?\+([1-9][0-9]*)$</_NppBuildVersionPattern>
     <_NppBuildNumber Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '$(_NppBuildVersionPattern)'))">$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '$(_NppBuildVersionPattern)', '$2'))</_NppBuildNumber>
-    <FileVersion Condition="'$(_NppBuildNumber)' != ''">$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '$(_NppBuildVersionPattern)', '$1.$2'))</FileVersion>
+    <FileVersion Condition="'$(FileVersion)' == '' And '$(_NppBuildNumber)' != ''">$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '$(_NppBuildVersionPattern)', '$1.$2'))</FileVersion>
   </PropertyGroup>
 
-  <Target Name="ValidateNppFileVersion" BeforeTargets="GetAssemblyVersion" Condition="'$(_NppBuildNumber)' != ''">
-    <Error Condition="$(_NppBuildNumber.Length) &gt; 5 Or $(_NppBuildNumber) &gt; 65535"
+  <Target Name="ValidateNppFileVersion" BeforeTargets="GetAssemblyVersion">
+    <Error Condition="$([System.String]::Copy('$(Version)').Contains('+')) And '$(_NppBuildNumber)' == ''"
+           Text="Use a single positive integer after '+' in the NPP version. Version $(Version) has an invalid build number." />
+    <Error Condition="'$(_NppBuildNumber)' != '' And ('$(_NppBuildNumber.Length)' &gt; '5' Or '$(_NppBuildNumber)' &gt; '65535')"
            Text="Windows file versions support build numbers up to 65535. Version $(Version) has build number $(_NppBuildNumber)." />
+  </Target>
+
+  <!-- MRT Core generates the resource index in the build output. Include it in publish as well. -->
+  <Target Name="IncludeResourceIndexInPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(ProjectPriFullPath)" Exclude="@(ResolvedFileToPublish)"
+                             RelativePath="$(ProjectPriFileName)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
   </Target>
 
   <ItemGroup Condition="'$(NppBundledRuntimeVersion)' != ''">

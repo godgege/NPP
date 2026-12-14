@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Build the self-contained desktop app and an x64 Windows installer.
+Build the self-contained desktop app and an x64 MSI.
 .EXAMPLE
 .\scripts\build.ps1
 .EXAMPLE
@@ -22,13 +22,7 @@ param (
     [string] $Runtime = 'win-x64',
 
     [string] $V2rayNArchivePath = '',
-    [ValidateSet('MSI', 'MSIX')]
-    [string] $PackageType = 'MSI',
-    [switch] $Production,
-    [string] $Publisher = $env:NPP_MSIX_PUBLISHER,
-    [string] $CertificateThumbprint,
-    [string] $ReleaseTag,
-    [string] $RepositoryUrl = 'https://github.com/godgege/NPP'
+    [switch] $Production
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,8 +88,7 @@ function New-BuildOutputDirectory {
         $BuildVersion
     )
 
-    $validatedVersion = (Get-VersionInfo -Value $BuildVersion).Semantic
-    $directoryName = $validatedVersion -replace '([+.])build\.([1-9][0-9]*(?:\.[1-9][0-9]*)?)$', '$1$2'
+    $directoryName = (Get-VersionInfo -Value $BuildVersion).Semantic
     $safePath = Get-RepositoryChildPath -Path "dist\$directoryName"
     Assert-NoRepositoryReparsePoint -Path $safePath
 
@@ -133,10 +126,7 @@ function Get-DefaultVersion {
     # "main" or "123/merge"). Only a SemVer tag is a valid version override;
     # all other CI refs use the repository version.
     if ($env:GITHUB_REF_TYPE -eq 'tag' -and -Not [string]::IsNullOrWhiteSpace($env:GITHUB_REF_NAME)) {
-        $tagVersion = ($env:GITHUB_REF_NAME.Trim() -replace '^[vV]', '')
-        if ($tagVersion -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?)?(?:\+[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?)?$') {
-            return $tagVersion
-        }
+        return (Get-VersionInfo -Value $env:GITHUB_REF_NAME).Semantic
     }
 
     return Get-RepositoryVersion
@@ -216,16 +206,16 @@ function Get-VersionInfo {
     $semanticVersion = ($Value.Trim() -replace '^[vV]', '')
     $match = [regex]::Match(
         $semanticVersion,
-        '^(?<release>(?<numeric>\d+\.\d+\.\d+)(?:-[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?)?)(?:\+(?<metadata>[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?))?$')
+        '^(?<release>(?<numeric>\d+\.\d+\.\d+)(?:-[0-9A-Za-z](?:[0-9A-Za-z.-]*[0-9A-Za-z])?)?)(?:\+(?<build>[1-9][0-9]*))?$')
     if (-Not $match.Success) {
-        throw "Version must be a SemVer 2 version with three numeric parts: $Value"
+        throw "Version must have three numeric parts and use one positive integer after '+': $Value"
     }
 
     return [pscustomobject]@{
         Semantic = $semanticVersion
         Release  = $match.Groups['release'].Value
         Core     = $match.Groups['numeric'].Value
-        Metadata = $match.Groups['metadata'].Value
+        BuildNumber = $match.Groups['build'].Value
     }
 }
 
@@ -234,33 +224,28 @@ function New-BuildInfo {
 
     $versionInfo = Get-VersionInfo -Value $Version
     $number = $RequestedNumber
-    $metadata = $versionInfo.Metadata
-    $packageVersion = $versionInfo.Release
-    if ($metadata -match '^[0-9]+(?:\.[0-9]+)?$') {
-        if ([string]::IsNullOrWhiteSpace($number)) { $number = $metadata }
-        $metadata = ''
+    if ([string]::IsNullOrWhiteSpace($number)) {
+        $number = $versionInfo.BuildNumber
     }
     if ([string]::IsNullOrWhiteSpace($number)) {
-        $number = (Get-VersionInfo -Value (Get-RepositoryVersion)).Metadata
-        if ($number -notmatch '^[1-9][0-9]*$') {
+        $number = (Get-VersionInfo -Value (Get-RepositoryVersion)).BuildNumber
+        if ([string]::IsNullOrWhiteSpace($number)) {
             throw 'Add a numeric build suffix such as +29 to the version in NPP/NPP.csproj.'
         }
     }
-    if ($number -notmatch '^[1-9][0-9]*(?:\.[1-9][0-9]*)?$') {
-        throw 'BuildNumber must be a positive integer, optionally followed by a numeric retry number.'
+    if ($number -notmatch '^[1-9][0-9]*$') {
+        throw 'BuildNumber must be a positive integer.'
     }
-    $fileRevision = ($number -split '\.', 2)[0]
     [UInt16] $revision = 0
-    if (-not [UInt16]::TryParse($fileRevision, [ref] $revision)) {
+    if (-not [UInt16]::TryParse($number, [ref] $revision)) {
         throw 'The build number must be at most 65535 to fit the Windows file version.'
     }
 
-    $informationalVersion = if ($metadata) { "$($versionInfo.Semantic).build.$number" } else { "$packageVersion+$number" }
     return [pscustomobject]@{
         Number = $number
-        PackageVersion = $packageVersion
+        PackageVersion = $versionInfo.Release
         FileVersion = "$($versionInfo.Core).$revision"
-        InformationalVersion = $informationalVersion
+        InformationalVersion = "$($versionInfo.Release)+$number"
     }
 }
 
@@ -351,10 +336,8 @@ try {
     Write-Host "Building NPP native components ($Configuration|x64)..."
     $nativeProjects = @(
         'NPP.Routing\Native\Redirector\Redirector.vcxproj'
+        'scripts\msi\UninstallCleanup.vcxproj'
     )
-    if ($PackageType -eq 'MSI') {
-        $nativeProjects += 'scripts\msi\UninstallCleanup.vcxproj'
-    }
 
     foreach ($nativeProject in $nativeProjects) {
         $nativeBuildArguments = @(
@@ -400,7 +383,6 @@ try {
         '-p:Platform=x64',
         "-p:NppBundledRuntimeVersion=$runtimeFrameworkVersion",
         '-p:WindowsAppSDKSelfContained=true',
-        '-p:EnableMsixTooling=true',
         '-p:PublishSingleFile=false',
         '-p:PublishTrimmed=false',
         '-p:PublishReadyToRun=false',
@@ -496,28 +478,17 @@ try {
         PublishDirectory = $stagingPath
         OutputDirectory = $outputPath
         Version = $buildInfo.FileVersion
+        CleanupDll = Join-Path $PSScriptRoot "msi\bin\$Configuration\NPP.MsiCleanup.dll"
     }
-    if ($PackageType -eq 'MSIX') {
-        $packParameters.DevelopmentCertificate = -not $Production
-        if ($Publisher) { $packParameters.Publisher = $Publisher }
-        if ($CertificateThumbprint) { $packParameters.CertificateThumbprint = $CertificateThumbprint }
-        & (Join-Path $PSScriptRoot 'msix\pack.ps1') @packParameters
-    } else {
-        $cleanupDll = Join-Path $PSScriptRoot "msi\bin\$Configuration\NPP.MsiCleanup.dll"
-        & (Join-Path $PSScriptRoot 'msi\pack.ps1') @packParameters -CleanupDll $cleanupDll
-    }
+    & (Join-Path $PSScriptRoot 'msi\pack.ps1') @packParameters
     if ($Production) {
         & (Join-Path $PSScriptRoot 'pack-portable.ps1') -PublishDirectory $stagingPath -OutputPath (Join-Path $outputPath "NPP-$Version-Portable.zip")
-    }
-    if ($PackageType -eq 'MSIX' -and $Production -and !$buildInfo.PackageVersion.Contains('-')) {
-        if (!$ReleaseTag) { $ReleaseTag = $buildInfo.PackageVersion }
-        & (Join-Path $PSScriptRoot 'msix-feed.ps1') -PackagePath (Join-Path $outputPath 'NPP-x64.msix') -RepositoryUrl $RepositoryUrl -ReleaseTag $ReleaseTag
     }
 
     # The loose build is for local development. Keep its data with its own build.
     [IO.File]::WriteAllText((Join-Path $outputPath '.portable'), '')
     $latestLauncherPath = Publish-LatestLauncher
-    Write-Host "$PackageType build is ready: $outputPath"
+    Write-Host "MSI build is ready: $outputPath"
     Write-Host "Launch latest development build: $latestLauncherPath"
 
     if (-Not [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT)) {

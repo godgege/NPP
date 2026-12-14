@@ -5,7 +5,6 @@ using CommunityToolkit.Mvvm.Input;
 using NPP;
 using NPP.Services;
 using NPP.Configuration;
-using Windows.ApplicationModel;
 
 namespace NPP.ViewModels;
 
@@ -20,7 +19,9 @@ public partial class SettingsViewModel : ObservableObject
 
     public string UserDataDirectory => _appState.DataDirectory;
     public string CurrentVersionText => $"当前版本 {ApplicationVersion.FromAssembly(typeof(App).Assembly).Format()}";
-    public string UpdateDescription => PackageInstallation.UpdateDescription();
+    public string UpdateDescription => MsiInstallation.IsRegistered
+        ? "可从发布页下载新版 MSI 覆盖安装。"
+        : "直接运行版可从发布页下载新版本。";
 
     public SettingsViewModel(
         ApplicationState appState,
@@ -58,15 +59,9 @@ public partial class SettingsViewModel : ObservableObject
         try
         {
             var status = await _startupRegistration.ReadOrChangeAsync(enable);
-            RunAtStartup = status is StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy;
-            CanChangeStartup = status is StartupTaskState.Enabled or StartupTaskState.Disabled;
-            StartupHelp = status switch
-            {
-                null => "安装版可设置登录自启动。",
-                StartupTaskState.DisabledByUser => "已在 Windows 启动应用设置中关闭，可在那里重新启用。",
-                StartupTaskState.DisabledByPolicy or StartupTaskState.EnabledByPolicy => "此启动项由 Windows 策略管理。",
-                _ => "登录 Windows 后启动 NPP。"
-            };
+            RunAtStartup = status == true;
+            CanChangeStartup = status.HasValue;
+            StartupHelp = CanChangeStartup ? "登录 Windows 后启动 NPP。" : "安装版可设置登录自启动。";
             if (enable.HasValue)
             {
                 _appState.Settings.RunAtStartup = RunAtStartup;

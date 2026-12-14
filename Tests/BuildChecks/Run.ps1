@@ -120,16 +120,13 @@ try {
     }
     finally { $occupiedExecutable.Dispose() }
 
-    $explicit = New-BuildInfo -Version '1.2.0+vendor.build.8' -RequestedNumber '99'
-    Check ($explicit.InformationalVersion -eq '1.2.0+vendor.build.8.build.99' -and
-        $explicit.FileVersion -eq '1.2.0.99' -and $explicit.PackageVersion -eq '1.2.0') 'an explicit build number preserves caller-supplied informational metadata'
-    $explicitOutput = New-BuildOutputDirectory -BuildVersion $explicit.InformationalVersion
-    Check ([IO.Path]::GetFileName($explicitOutput) -eq '1.2.0+vendor.build.8.99') 'custom metadata remains part of the distinct build directory'
+    Reject { New-BuildInfo -Version '1.2.0+vendor.build.8' } 'the version suffix only accepts an integer build number'
+    Reject { New-BuildOutputDirectory -BuildVersion '1.2.0+42.2' } 'a retry suffix cannot become a build output directory'
 
-    $override = New-BuildInfo -Version '1.2.0-beta.3+16' -RequestedNumber '42.2'
-    Check ($override.Number -eq '42.2' -and $override.InformationalVersion -eq '1.2.0-beta.3+42.2' -and
+    $override = New-BuildInfo -Version '1.2.0-beta.3+16' -RequestedNumber '42'
+    Check ($override.Number -eq '42' -and $override.InformationalVersion -eq '1.2.0-beta.3+42' -and
         $override.FileVersion -eq '1.2.0.42' -and $override.PackageVersion -eq '1.2.0-beta.3') `
-        'an explicit build number overrides the suffix while preserving the prerelease and retry'
+        'an integer build number overrides the suffix while preserving the prerelease'
 
     [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', 'true')
     [Environment]::SetEnvironmentVariable('GITHUB_RUN_ID', '54321')
@@ -214,12 +211,11 @@ try {
     [void](New-LauncherFixture '12' -IncompleteProgram)
     Check ((Get-LauncherSelection) -eq $eleventhBuild) 'the launcher skips a newer directory with missing application files'
     [void](New-LauncherFixture '20.1')
-    $retryBuild = New-LauncherFixture '20.2'
-    Check ((Get-LauncherSelection) -eq $retryBuild) 'the launcher distinguishes build retries and works from paths containing spaces'
+    [void](New-LauncherFixture '20.2')
+    Check ((Get-LauncherSelection) -eq $eleventhBuild) 'the launcher skips legacy retry folders'
     [void](New-LauncherFixture '99999999999999999999')
-    [void](New-LauncherFixture '100000000000000000000.99999999999999999999')
-    $largeBuild = New-LauncherFixture '100000000000000000000.100000000000000000000'
-    Check ((Get-LauncherSelection) -eq $largeBuild) 'legacy build and retry numbers exceeding Int64 still sort numerically'
+    $largeBuild = New-LauncherFixture '100000000000000000000'
+    Check ((Get-LauncherSelection) -eq $largeBuild) 'legacy integer build numbers exceeding Int64 still sort numerically'
 
     $fixtureOutput = Join-Path $repositoryRoot 'dist\1.1.10\NPP'
     [IO.Directory]::CreateDirectory($fixtureOutput) | Out-Null
@@ -240,12 +236,11 @@ try {
 
     Check ((New-BuildInfo -Version '1.1.10+65535').FileVersion -eq '1.1.10.65535') `
         'the largest supported Windows build number is accepted for the EXE version'
-    foreach ($invalidNumber in @('0', '-1', '01', '1.0', '65536', '100000000000000000000', '../outside', '1;command')) {
+    foreach ($invalidNumber in @('0', '-1', '01', '42.2', '65536', '100000000000000000000', '../outside', '1;command')) {
         Reject { New-BuildInfo -Version '1.1.10' -RequestedNumber $invalidNumber } "invalid build identity is rejected: $invalidNumber"
     }
+    Reject { New-BuildInfo -Version '1.1.10+42.2' } 'a version cannot specify a retry suffix'
     Reject { Get-VersionInfo -Value '..\outside' } 'invalid release versions cannot become output paths'
-    . (Join-Path $PSScriptRoot 'AppInstallerChecks.ps1')
-    Test-AppInstallerFeed -FeedScript (Join-Path $sourceRoot 'scripts\msix-feed.ps1') -Directory (Join-Path $repositoryRoot 'feed')
     [IO.File]::WriteAllText($fixtureVersionPath, $fixtureVersionXml.Replace('1.1.10+29', '1.1.10'))
     Reject { New-BuildInfo -Version '1.1.10' } 'a version without a configured build number cannot silently restart numbering'
     Write-Host "$passed build checks passed. Results: $repositoryRoot"
