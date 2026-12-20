@@ -46,20 +46,13 @@ try {
 
     $projectDirectories = @(
         'NPP', 'NPP.Routing', 'NPP.Nodes',
-        'NPP.Routing\Native\Redirector', 'NPP.Routing\Native\DriverHost',
+        'NPP.Routing\Native\Redirector', 'NPP.Routing\Native\DriverHost', 'scripts\msi',
         'Tests', 'Tests\ConnectivityChecks', 'Tests\NodeChecks', 'Tests\ModernizationChecks',
         'Tests\InteractionChecks', 'Tests\SandboxChecks'
     )
     foreach ($projectDirectory in $projectDirectories) {
         Remove-RepositoryItem "$projectDirectory\bin"
         Remove-RepositoryItem "$projectDirectory\obj"
-
-        $projectPath = Join-Path $repositoryRoot $projectDirectory
-        if (Test-Path -LiteralPath $projectPath) {
-            Get-ChildItem -LiteralPath $projectPath -File -Filter '*.*proj.user' | ForEach-Object {
-                Remove-RepositoryItem (Join-Path $projectDirectory $_.Name)
-            }
-        }
     }
 }
 finally {

@@ -220,11 +220,24 @@ try {
     $fixtureOutput = Join-Path $repositoryRoot 'dist\1.1.10\NPP'
     [IO.Directory]::CreateDirectory($fixtureOutput) | Out-Null
     [IO.File]::WriteAllText((Join-Path $fixtureOutput 'marker.txt'), 'generated output')
+    $msiProject = Join-Path $repositoryRoot 'scripts\msi'
+    $msiBin = Join-Path $msiProject 'bin'
+    $msiObj = Join-Path $msiProject 'obj'
+    [IO.Directory]::CreateDirectory($msiBin) | Out-Null
+    [IO.Directory]::CreateDirectory($msiObj) | Out-Null
+    $msiSource = Join-Path $msiProject 'UninstallCleanup.cpp'
+    [IO.File]::WriteAllText($msiSource, 'source')
+    $userSettings = Join-Path $msiProject 'UninstallCleanup.vcxproj.user'
+    [IO.File]::WriteAllText($userSettings, 'local settings')
     [IO.File]::WriteAllText($legacyCounterPath, 'obsolete counter contents')
     Check ((New-BuildInfo -Version '1.1.10').Number -eq '29') 'an obsolete local counter does not affect the build number'
     & $fixtureClean -WhatIf
     Check (Test-Path -LiteralPath $fixtureOutput) 'clean preview leaves build output intact'
+    Check ((Test-Path -LiteralPath $msiBin) -and (Test-Path -LiteralPath $msiObj)) 'clean preview preserves MSI build output'
     & $fixtureClean
+    Check (-not (Test-Path -LiteralPath $msiBin) -and -not (Test-Path -LiteralPath $msiObj) -and
+        [IO.File]::ReadAllText($msiSource) -eq 'source') 'clean removes MSI bin and obj while preserving its source'
+    Check ([IO.File]::ReadAllText($userSettings) -eq 'local settings') 'clean preserves local Visual Studio project settings'
     Check (-not (Test-Path -LiteralPath $launcherFixtureRoot) -and
         [IO.File]::ReadAllText($fixtureVersionPath) -eq $fixtureVersionXml) 'clean removes all build output while preserving the tracked version'
     $afterClean = New-BuildInfo -Version '1.2.0'
