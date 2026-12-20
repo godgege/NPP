@@ -118,6 +118,9 @@ public sealed class ApplicationListItem(
             if (!SetProperty(ref _ruleGroup, value))
                 return;
 
+            if (value is null)
+                ResetInboundTraffic();
+
             OnPropertyChanged(nameof(IsSelected));
             OnPropertyChanged(nameof(CanToggleSelection));
             OnPropertyChanged(nameof(InboundTrafficVisibility));

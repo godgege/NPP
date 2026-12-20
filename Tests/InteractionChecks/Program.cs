@@ -330,9 +330,22 @@ internal static class InteractionChecks
                 "routing receives one directory rule for a whole folder and the two exact files");
             Check(folderRow.CanRemove && !folderRow.IsEditable && folderRow.CanToggleSelection,
                 "a running manual entry can be unchecked or removed");
+            var sampled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnTrafficSample(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName == nameof(folderRow.InboundRate) && folderRow.InboundRate != "0 B/s")
+                    sampled.TrySetResult();
+            }
+            folderRow.PropertyChanged += OnTrafficSample;
+            backend.RuleDownloads = [new RuleDownload(ProcessPathRules.DirectoryKey(manualDirectory), 4096)];
+            await sampled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            folderRow.PropertyChanged -= OnTrafficSample;
+            backend.RuleDownloads = [];
             await viewModel.SetApplicationSelectedAsync(folderRow, false);
             Check(!folderRow.IsSelected && !backend.ActiveRules.ContainsKey(ProcessPathRules.DirectoryKey(manualDirectory)) &&
                   backend.ActiveRules.ContainsKey(manualExe), "unchecking a live folder withdraws only its directory rule");
+            Check(folderRow.InboundRate == "0 B/s" && folderRow.InboundPoints is null,
+                "unchecking an application clears its download rate and chart while routing continues");
             await viewModel.StartStopCommand.ExecuteAsync(null);
 
             viewModel.ClearSelection();
@@ -1373,6 +1386,8 @@ internal sealed class FakeBackend : IRoutingBackend
     public List<string> RemovedPaths { get; } = [];
     public Dictionary<string, string> ActiveRules { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool FailStop { get; set; }
+    public RuleDownload[] RuleDownloads { get; set; } = [];
+    public IReadOnlyList<RuleDownload> ReadRuleDownloads() => RuleDownloads;
     public async Task StartAsync(RoutingRequest request, CancellationToken cancellationToken)
     {
         StartCount++;
