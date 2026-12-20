@@ -26,7 +26,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly SettingsStore _settingsStore;
     private readonly IAppDiscoveryService _appDiscovery;
     private readonly DispatcherQueue? _dispatcherQueue;
-    private const string Socks5Protocol = "SOCKS5";
     private List<InstalledApp> _allApps = new();
     private Dictionary<string, ApplicationListItem> _applicationRows = new(StringComparer.OrdinalIgnoreCase);
     private ApplicationListItem[] _orderedApplicationRows = [];
@@ -96,10 +95,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public Visibility ApplicationSelectionStatusVisibility => string.IsNullOrEmpty(ApplicationSelectionStatusText)
         ? Visibility.Collapsed
         : Visibility.Visible;
-
-    public string SelectedProxyProtocol { get; set; } = Socks5Protocol;
-
-    public IReadOnlyList<string> ProxyProtocols { get; } = [Socks5Protocol];
 
     public RoutingState CurrentState => _routingManager.CurrentState;
     public bool IsRoutingRunning => CurrentState == RoutingState.Running;
@@ -309,7 +304,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsHomeLoading = true;
 
         var settings = _appState.Settings;
-        SelectedProxyProtocol = Socks5Protocol;
         ProxyHost = string.IsNullOrWhiteSpace(settings.Routing.ProxyHost) ? "127.0.0.1" : settings.Routing.ProxyHost.Trim();
         ProxyPort = string.IsNullOrWhiteSpace(settings.Routing.ProxyPort) ? "10808" : settings.Routing.ProxyPort.Trim();
 
@@ -730,15 +724,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             NotifyBrowsingStateChanged();
         }
         else if (e.PropertyName == nameof(RoutingManager.StatusText))
-        {
-            OnPropertyChanged(nameof(StatusText));
-        }
-        else if (e.PropertyName == nameof(RoutingManager.CanStartStop))
-        {
-            OnPropertyChanged(nameof(CanStartStop));
-            StartStopCommand.NotifyCanExecuteChanged();
-        }
-        else if (e.PropertyName == nameof(RoutingManager.CurrentProcessNames))
         {
             OnPropertyChanged(nameof(StatusText));
         }

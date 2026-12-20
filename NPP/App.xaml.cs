@@ -111,7 +111,6 @@ public partial class App : Application
         services.AddTransient<SettingsViewModel>();
         services.AddTransient(provider => new LogViewModel(provider.GetRequiredService<SessionLogFiles>(),
             provider.GetRequiredService<CrashLogFiles>()));
-        services.AddSingleton<INavigationService, NavigationService>();
         return services.BuildServiceProvider();
     }
 
