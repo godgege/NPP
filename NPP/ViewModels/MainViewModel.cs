@@ -49,22 +49,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _appRefreshCts;
 
     [ObservableProperty]
-    private bool _isRefreshingApps;
+    public partial bool IsRefreshingApps { get; set; }
 
     [ObservableProperty]
-    private bool _isHomeLoading = true;
+    public partial bool IsHomeLoading { get; set; } = true;
 
     [ObservableProperty]
-    private string _homeLoadError = string.Empty;
+    public partial string HomeLoadError { get; set; } = string.Empty;
 
     [ObservableProperty]
-    private string _proxyHost = string.Empty;
+    public partial string ProxyHost { get; set; } = string.Empty;
 
     [ObservableProperty]
-    private string _proxyPort = string.Empty;
+    public partial string ProxyPort { get; set; } = string.Empty;
 
     [ObservableProperty]
-    private string _searchText = string.Empty;
+    public partial string SearchText { get; set; } = string.Empty;
 
     private bool _isUpdatingApplicationSelection;
 
@@ -678,7 +678,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _ = TrackBackgroundOperationAsync(SaveSelectionAsync());
     }
 
-    partial void OnSearchTextChanged(string? oldValue, string newValue)
+    partial void OnSearchTextChanged(string oldValue, string newValue)
     {
         if (_isShuttingDown)
             return;
@@ -1484,7 +1484,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             if (row.InstalledApp is { HasDedicatedDirectory: false, IdentityKeys.Count: > 0 } app)
                 return GetDeclaredExecutablePath(app) is { } primary && File.Exists(primary)
-                    ? (CreateProcessEntries([primary]), string.Empty)
+                    ? (CreateProcessEntries(new[] { primary }), string.Empty)
                     : ([], "无法确认专用目录，请手动添加应用的 EXE");
 
             IEnumerable<string> paths = row.FixedExecutables != null

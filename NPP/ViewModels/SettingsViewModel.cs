@@ -8,45 +8,33 @@ using NPP.Configuration;
 
 namespace NPP.ViewModels;
 
-public partial class SettingsViewModel : ObservableObject
+public partial class SettingsViewModel(
+    ApplicationState appState,
+    SettingsStore settingsStore,
+    StartupRegistrationService startupRegistration) : ObservableObject
 {
-    private readonly ApplicationState _appState;
-    private readonly SettingsStore _settingsStore;
-    private readonly StartupRegistrationService _startupRegistration;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private bool _updatingStartup;
     private int _saveVersion;
 
-    public string UserDataDirectory => _appState.DataDirectory;
+    public string UserDataDirectory => appState.DataDirectory;
     public string CurrentVersionText => $"当前版本 {ApplicationVersion.FromAssembly(typeof(App).Assembly).Format()}";
     public string UpdateDescription => MsiInstallation.IsRegistered
         ? "可从发布页下载新版 MSI 覆盖安装。"
         : "直接运行版可从发布页下载新版本。";
 
-    public SettingsViewModel(
-        ApplicationState appState,
-        SettingsStore settingsStore,
-        StartupRegistrationService startupRegistration)
-    {
-        _appState = appState;
-        _settingsStore = settingsStore;
-        _startupRegistration = startupRegistration;
-        _exitWhenClosed = appState.Settings.ExitWhenClosed;
-        _minimizeWhenStarted = appState.Settings.MinimizeWhenStarted;
-    }
-
     // Startup behavior
-    [ObservableProperty] private bool _exitWhenClosed;
-    [ObservableProperty] private bool _minimizeWhenStarted;
-    [ObservableProperty] private bool _runAtStartup;
-    [ObservableProperty] private bool _canChangeStartup;
-    [ObservableProperty] private string _startupHelp = "登录 Windows 后启动 NPP。";
+    [ObservableProperty] public partial bool ExitWhenClosed { get; set; } = appState.Settings.ExitWhenClosed;
+    [ObservableProperty] public partial bool MinimizeWhenStarted { get; set; } = appState.Settings.MinimizeWhenStarted;
+    [ObservableProperty] public partial bool RunAtStartup { get; set; }
+    [ObservableProperty] public partial bool CanChangeStartup { get; set; }
+    [ObservableProperty] public partial string StartupHelp { get; set; } = "登录 Windows 后启动 NPP。";
 
     partial void OnExitWhenClosedChanged(bool value) => ApplySetting(() =>
-        _appState.Settings.ExitWhenClosed = value);
+        appState.Settings.ExitWhenClosed = value);
 
     partial void OnMinimizeWhenStartedChanged(bool value) => ApplySetting(() =>
-        _appState.Settings.MinimizeWhenStarted = value);
+        appState.Settings.MinimizeWhenStarted = value);
 
     public async Task RefreshStartupAsync(bool? enable = null)
     {
@@ -58,13 +46,13 @@ public partial class SettingsViewModel : ObservableObject
         CanChangeStartup = false;
         try
         {
-            var status = await _startupRegistration.ReadOrChangeAsync(enable);
+            var status = await startupRegistration.ReadOrChangeAsync(enable);
             RunAtStartup = status == true;
             CanChangeStartup = status.HasValue;
             StartupHelp = CanChangeStartup ? "登录 Windows 后启动 NPP。" : "安装版可设置登录自启动。";
             if (enable.HasValue)
             {
-                _appState.Settings.RunAtStartup = RunAtStartup;
+                appState.Settings.RunAtStartup = RunAtStartup;
                 QueuePersist();
             }
         }
@@ -120,7 +108,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             if (version == Volatile.Read(ref _saveVersion))
             {
-                await _settingsStore.SaveOrThrowAsync();
+                await settingsStore.SaveOrThrowAsync();
             }
         }
         catch (Exception e)

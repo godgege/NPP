@@ -18,5 +18,5 @@ public partial class ProcessGroup : ObservableObject
     public BulkObservableCollection<ProcessEntry> Processes { get; } = new();
 
     [ObservableProperty]
-    private bool _isEditable = true;
+    public partial bool IsEditable { get; set; } = true;
 }

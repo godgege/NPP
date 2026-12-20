@@ -141,7 +141,7 @@ internal sealed class SocksFixture : IAsyncDisposable
         var request = new CertificateRequest("CN=traffic-tls.example.test", key, HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
-        return new X509Certificate2(certificate.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.UserKeySet);
+        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.UserKeySet);
     });
     private readonly TcpListener _tcp = new(IPAddress.Loopback, 0);
     private readonly UdpClient _udp = new(new IPEndPoint(IPAddress.Loopback, 0));

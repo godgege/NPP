@@ -77,7 +77,7 @@ public sealed partial class V2rayNPage : Page
     {
         UpdateBounds();
         _client.SetVisible(_active && !_settingsOpen && _client.IsReady &&
-            ClientTabs.SelectedItem == V2rayNTab && ClientSlot.XamlRoot is not null &&
+            ReferenceEquals(ClientTabs.SelectedItem, V2rayNTab) && ClientSlot.XamlRoot is not null &&
             ClientSlot.ActualWidth > 0 && ClientSlot.ActualHeight > 0);
     }
 

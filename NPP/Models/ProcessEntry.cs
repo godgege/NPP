@@ -10,5 +10,5 @@ public partial class ProcessEntry : ObservableObject
     public string DirectoryPath => Path.GetDirectoryName(FullPath) ?? string.Empty;
 
     [ObservableProperty]
-    private bool _isSelected = true;
+    public partial bool IsSelected { get; set; } = true;
 }

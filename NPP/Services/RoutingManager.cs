@@ -21,10 +21,10 @@ public partial class RoutingManager : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStartStop))]
-    private RoutingState _currentState = RoutingState.Stopped;
+    public partial RoutingState CurrentState { get; set; } = RoutingState.Stopped;
 
     [ObservableProperty]
-    private string _statusText = "等待操作";
+    public partial string StatusText { get; set; } = "等待操作";
 
     public bool CanStartStop => CurrentState is RoutingState.Stopped or RoutingState.Running;
 
